@@ -8,6 +8,7 @@ def before_build():
     scf = env.get("PIOENV",[])
     scf = scf.replace("_debug","")
     scf = scf.replace("_release","")
+    scf = scf.replace("_hr","")  # galvo-high-resolution board: same pins as the galvo slave
     print(scf)
     try:
         source_file = "main/config/"+ scf +"/PinConfig.h"

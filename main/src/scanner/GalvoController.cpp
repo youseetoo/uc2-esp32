@@ -493,16 +493,14 @@ bool GalvoController::setConfig(const ScanConfig &cfg, int bits)
     return scanner_.setConfig(c);
 }
 
-bool GalvoController::setArbitraryPoints(const ArbitraryScanPoint *points, uint16_t count, int bits)
+bool GalvoController::setArbitraryPoints(ArbitraryScanPoint *points, uint16_t count, int bits)
 {
     if (!points || count == 0 || count > SCANNER_MAX_ARBITRARY_POINTS) return false;
-    ArbitraryScanPoint codes[SCANNER_MAX_ARBITRARY_POINTS];
     for (uint16_t i = 0; i < count; ++i) {
-        codes[i] = points[i];
-        codes[i].x = GalvoCodes::fromBits(points[i].x, bits);
-        codes[i].y = GalvoCodes::fromBits(points[i].y, bits);
+        points[i].x = GalvoCodes::fromBits(points[i].x, bits);
+        points[i].y = GalvoCodes::fromBits(points[i].y, bits);
     }
-    return scanner_.setArbitraryPoints(codes, count);
+    return scanner_.setArbitraryPoints(points, count);
 }
 
 void GalvoController::gotoXY(uint16_t x, uint16_t y, int bits)

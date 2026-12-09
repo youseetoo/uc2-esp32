@@ -173,7 +173,8 @@ public:
     static ScanConfig getCurrentConfig() { return scanner_.getConfig(); }  // DAC codes
 
     // Arbitrary point scan control
-    static bool setArbitraryPoints(const ArbitraryScanPoint* points, uint16_t count,
+    // Converts `points` in place: a second 2 KB array does not fit on the 6 KB CO_MAIN stack.
+    static bool setArbitraryPoints(ArbitraryScanPoint* points, uint16_t count,
                                    int bits = GalvoCodes::API_BITS);
     static void setScanMode(ScanMode mode) { scanner_.setScanMode(mode); }
     static ScanMode getScanMode() { return scanner_.getScanMode(); }

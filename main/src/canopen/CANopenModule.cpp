@@ -1452,9 +1452,8 @@ static ODR_t onGalvoPointsWrite(OD_stream_t* stream, const void* buf,
         return ODR_OK;
     }
 
-    ArbitraryScanPoint points[SCANNER_MAX_ARBITRARY_POINTS];
-    memcpy(points, s_galvoPointsBuffer + sizeof(GalvoPointsHeader),
-           (size_t)n * sizeof(ArbitraryScanPoint));
+    // Used in place (packed struct, no alignment needed) to keep this task's stack small
+    ArbitraryScanPoint* points = (ArbitraryScanPoint*)(s_galvoPointsBuffer + sizeof(GalvoPointsHeader));
     log_i("Galvo points received: %u points, trigger_mode=%u",
           (unsigned)n, (unsigned)hdr.trigger_mode);
 

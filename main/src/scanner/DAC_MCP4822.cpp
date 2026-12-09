@@ -11,6 +11,11 @@
 
 static const char* TAG = "DAC_MCP4822";
 
+// Command bits: GA=0 (2x gain, 0..4.095 V) and SHDN=1. The galvo interface board maps
+// 4*Vdac - 8.19 V to the differential output, so 2x gives +-8.2 V centred at code 2048;
+// 1x gave -8.2..0 V with the mirror centre at code 4095.
+static constexpr uint16_t kCmdBits = (0u << 13) | (1u << 12);
+
 DAC_MCP4822::~DAC_MCP4822()
 {
     if (spi_) {
@@ -77,18 +82,11 @@ void DAC_MCP4822::write(bool channel_b, uint16_t value)
 
     // MCP4822 command format (16 bits):
     // D15: DAC select (0=A, 1=B)
-    // D14: BUF (0=unbuffered, 1=buffered Vref) - use unbuffered for speed
-    // D13: GA (1=1x gain, 0=2x gain) - use 1x for full range
+    // D14: don't care on the MCP4822
+    // D13: GA (1=1x gain, 0=2x gain)
     // D12: SHDN (1=active, 0=shutdown)
     // D11-D0: 12-bit data
-    
-    value &= 0x0FFF;  // Ensure 12-bit
-    uint16_t cmd = 0;
-    cmd |= (channel_b ? 1 : 0) << 15;  // Channel select
-    cmd |= (0u) << 14;                  // BUF=0 (unbuffered for speed)
-    cmd |= (1u) << 13;                  // GA=1 (1x gain)
-    cmd |= (1u) << 12;                  // SHDN=1 (active)
-    cmd |= value;
+    uint16_t cmd = ((channel_b ? 1u : 0u) << 15) | kCmdBits | (value & 0x0FFF);
 
     spi_transaction_t t;
     memset(&t, 0, sizeof(t));
@@ -110,9 +108,9 @@ void DAC_MCP4822::setXY(uint16_t x, uint16_t y)
     y &= 0x0FFF;
     
     // Channel A (X)
-    uint16_t cmd_x = (0u << 15) | (0u << 14) | (1u << 13) | (1u << 12) | x;
+    uint16_t cmd_x = (0u << 15) | kCmdBits | x;
     // Channel B (Y)
-    uint16_t cmd_y = (1u << 15) | (0u << 14) | (1u << 13) | (1u << 12) | y;
+    uint16_t cmd_y = (1u << 15) | kCmdBits | y;
 
     spi_transaction_t t1, t2;
     memset(&t1, 0, sizeof(t1));

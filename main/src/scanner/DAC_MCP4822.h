@@ -28,6 +28,9 @@
  */
 class DAC_MCP4822 {
 public:
+    static constexpr int BITS = 12;
+    static constexpr const char* NAME = "MCP4822";
+
     DAC_MCP4822() = default;
     ~DAC_MCP4822();
 

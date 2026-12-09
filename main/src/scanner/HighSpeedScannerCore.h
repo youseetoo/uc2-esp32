@@ -8,7 +8,8 @@
  * - Optional X-axis correction LUT for linearity
  * - Infinite loop mode when frame_count = 0
  * 
- * Hardware: ESP32-S3 + MCP4822 dual 12-bit DAC
+ * Hardware: ESP32-S3 + MCP4822 (12 bit) or DAC8563 (16 bit), see GalvoDAC.h.
+ * All X/Y values in this file are native DAC codes (0..GalvoCodes::MAX).
  */
 
 #ifndef HIGH_SPEED_SCANNER_CORE_H
@@ -19,7 +20,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "DAC_MCP4822.h"
+#include "GalvoDAC.h"
 
 // Maximum line samples (pre + imaging + flyback + settle)
 constexpr int SCANNER_MAX_LINE_SAMPLES = 4096;
@@ -53,11 +54,11 @@ enum TriggerMode {
  */
 #pragma pack(push, 1)
 struct ArbitraryScanPoint {
-    uint16_t x;               // X coordinate (0-4095 for 12-bit DAC)
-    uint16_t y;               // Y coordinate (0-4095 for 12-bit DAC)
+    uint16_t x;               // X, DAC code
+    uint16_t y;               // Y, DAC code
     uint32_t dwell_us;        // Dwell time in microseconds
     
-    ArbitraryScanPoint() : x(2048), y(2048), dwell_us(1000) {}
+    ArbitraryScanPoint() : x(GalvoCodes::CENTER), y(GalvoCodes::CENTER), dwell_us(1000) {}
     ArbitraryScanPoint(uint16_t x_, uint16_t y_, uint32_t dwell_us_) 
         : x(x_), y(y_), dwell_us(dwell_us_) {}
 } __attribute__((packed));
@@ -105,8 +106,8 @@ namespace DwellEncoding {
 struct ScanConfig {
     uint16_t nx;                    // Number of X samples per line
     uint16_t ny;                    // Number of lines (Y steps)
-    uint16_t x_min, x_max;          // X range (0-4095 for 12-bit DAC)
-    uint16_t y_min, y_max;          // Y range (0-4095)
+    uint16_t x_min, x_max;          // X range, DAC codes
+    uint16_t y_min, y_max;          // Y range, DAC codes
     uint16_t pre_samples;           // Blanking samples before imaging
     uint16_t fly_samples;           // Flyback samples (cosine ease)
     uint16_t sample_period_us;      // Microseconds per sample (0 = max speed)
@@ -132,10 +133,10 @@ struct ScanConfig {
     ScanConfig() :
         nx(256),
         ny(256),
-        x_min(500),
-        x_max(3500),
-        y_min(500),
-        y_max(3500),
+        x_min(GalvoCodes::fromBits(500)),   // 500..3500 in 12-bit units
+        x_max(GalvoCodes::fromBits(3500)),
+        y_min(GalvoCodes::fromBits(500)),
+        y_max(GalvoCodes::fromBits(3500)),
         pre_samples(64),
         fly_samples(256),
         sample_period_us(25),
@@ -177,7 +178,7 @@ public:
      * @param laser_pin GPIO used to gate the laser during the imaging window
      *                  (laser_blanking config); -1 to disable
      */
-    bool init(DAC_MCP4822* dac, int trigger_pin_pixel, int trigger_pin_line, int trigger_pin_frame,
+    bool init(GalvoDAC* dac, int trigger_pin_pixel, int trigger_pin_line, int trigger_pin_frame,
               int laser_pin = -1);
 
     /**
@@ -221,7 +222,7 @@ public:
     TriggerMode getTriggerMode() const { return trigger_mode_; }
 
     /**
-     * @brief Upload X-axis correction LUT (256 entries)
+     * @brief Upload X-axis correction LUT (256 entries, DAC codes)
      */
     void setXLUT(const uint16_t* lut256);
 
@@ -262,7 +263,7 @@ public:
     void stopTask();
     
 private:
-    DAC_MCP4822* dac_ = nullptr;
+    GalvoDAC* dac_ = nullptr;
     int trigger_pin_pixel_ = -1;
     int trigger_pin_line_ = -1;
     int trigger_pin_frame_ = -1;
@@ -308,7 +309,7 @@ private:
     TriggerMode trigger_mode_ = TRIGGER_AUTO;
 
     // X linearization LUT, heap-allocated on first setXLUT() upload
-    uint16_t* x_map_ = nullptr;    // [4096] once allocated
+    uint16_t* x_map_ = nullptr;    // [4096] DAC codes at 12-bit steps, once allocated
     bool x_map_valid_ = false;
 
     void buildLineProfile();
@@ -322,9 +323,9 @@ private:
     // Arbitrary point scanning helpers
     void executeArbitraryPointScan();
     
-    static inline uint16_t clamp12(int v) {
+    static inline uint16_t clampCode(int32_t v) {
         if (v < 0) return 0;
-        if (v > 4095) return 4095;
+        if (v > GalvoCodes::MAX) return GalvoCodes::MAX;
         return (uint16_t)v;
     }
 

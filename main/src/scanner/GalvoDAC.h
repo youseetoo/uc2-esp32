@@ -28,17 +28,19 @@ constexpr int API_BITS = 12;                      // default unit of host coordi
 constexpr uint16_t MAX = (uint16_t)((1u << BITS) - 1);
 constexpr uint16_t CENTER = (uint16_t)(1u << (BITS - 1));
 
+// Single return statements: the CAN master builds this header as C++11.
+constexpr uint32_t clampTo(uint32_t v, uint32_t max) { return v > max ? max : v; }
+
 /** Host value in `bits`-bit units -> DAC code (centre maps to centre exactly). */
 constexpr uint16_t fromBits(uint32_t v, int bits = API_BITS) {
-    uint32_t c = bits >= BITS ? v >> (bits - BITS) : v << (BITS - bits);
-    return c > MAX ? MAX : (uint16_t)c;
+    return (uint16_t)clampTo(bits >= BITS ? v >> (bits - BITS) : v << (BITS - bits), MAX);
 }
 
 /** DAC code -> host units, rounded. */
 constexpr uint32_t toBits(uint16_t code, int bits = API_BITS) {
-    if (bits >= BITS) return (uint32_t)code << (bits - BITS);
-    uint32_t v = ((uint32_t)code + (1u << (BITS - bits - 1))) >> (BITS - bits);
-    return v > (1u << bits) - 1 ? (1u << bits) - 1 : v;
+    return bits >= BITS ? (uint32_t)code << (bits - BITS)
+                        : clampTo(((uint32_t)code + (1u << (BITS - bits - 1))) >> (BITS - bits),
+                                  (1u << bits) - 1);
 }
 
 /** Largest valid host value for `bits`, or 0 if `bits` is not 1..16. */

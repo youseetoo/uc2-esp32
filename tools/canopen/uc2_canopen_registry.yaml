@@ -1355,7 +1355,7 @@ modules:
         access: rw
         sub_indices: 0
         default: 0
-        description: "0=off, 1=per-pixel, 2=per-line, 3=per-frame"
+        description: "bits 0-6: enable_trigger (0=off, 1=on), bit 7: hw_pixel_clock"
         sdo_only: true
 
       - index: 0x2610

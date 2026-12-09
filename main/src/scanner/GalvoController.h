@@ -41,6 +41,22 @@ enum GalvoCommandWord : uint8_t {
 };
 
 /**
+ * @brief OD 0x260F: bits 0-6 enable_trigger, bit 7 hw_pixel_clock.
+ *
+ * The clock bit is only set together with a trigger: satellites without it treat
+ * any non-zero value as "trigger on", and without triggers there is no pixel
+ * clock anyway.
+ */
+constexpr uint8_t galvoPackTrigger(uint8_t trigger, bool hwClock) {
+    return (trigger & 0x7F) ? (uint8_t)((trigger & 0x7F) | (hwClock ? 0x80 : 0)) : 0;
+}
+constexpr uint8_t galvoTriggerMode(uint8_t od) { return od & 0x7F; }
+constexpr uint8_t galvoHwClock(uint8_t od) { return od >> 7; }
+static_assert(galvoPackTrigger(1, false) == 1 && galvoPackTrigger(0, true) == 0, "old satellites");
+static_assert(galvoTriggerMode(galvoPackTrigger(1, true)) == 1 && galvoHwClock(galvoPackTrigger(1, true)) == 1 &&
+              galvoHwClock(galvoPackTrigger(1, false)) == 0, "round trip");
+
+/**
  * @brief CAN wire format header for arbitrary point transmission
  * 
  * Wire format: [TriggerMode (1 byte)] [PointCount (2 bytes)] [Points (8 bytes each)]

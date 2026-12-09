@@ -706,6 +706,9 @@ void HighSpeedScannerCore::scannerTask()
 
         // Route to appropriate scan implementation based on mode
         if (current_mode == SCAN_MODE_ARBITRARY) {
+            // Points switch the pixel pin by GPIO: take it back from the RMT,
+            // which still owns it after a raster with hw_pixel_clock
+            disableHwPixelClock();
             executeArbitraryPointScan();
             
             // Check if we should continue looping

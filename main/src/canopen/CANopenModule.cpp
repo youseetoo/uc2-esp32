@@ -2601,15 +2601,17 @@ void CANopenModule::syncRpdoToModules_slave()
                     cfg.pre_samples = OD_RAM.x2609_galvo_t_pre_us;
                     cfg.fly_samples = OD_RAM.x260A_galvo_t_post_us;
                     cfg.frame_count = 0; // Infinite until stopped
-                    cfg.enable_trigger = OD_RAM.x260F_galvo_camera_trigger_mode;
+                    cfg.enable_trigger = galvoTriggerMode(OD_RAM.x260F_galvo_camera_trigger_mode);
+                    cfg.hw_pixel_clock = galvoHwClock(OD_RAM.x260F_galvo_camera_trigger_mode);
                     // bidirectional + line_settle_samples ride in the reused
                     // d_steps slots (see DeviceRouter::handleGalvoAct). Line scan
                     // (single line) is always unidirectional.
                     cfg.bidirectional = (cmd == GALVO_CMD_LINE) ? 0
                                         : (uint8_t)(OD_RAM.x2607_galvo_d_steps_line ? 1 : 0);
                     cfg.line_settle_samples = OD_RAM.x2608_galvo_d_steps_pixel;
-                    log_i("Galvo raster extras: bidirectional=%u line_settle=%u",
-                          (unsigned)cfg.bidirectional, (unsigned)cfg.line_settle_samples);
+                    log_i("Galvo raster extras: bidirectional=%u line_settle=%u hw_clock=%u",
+                          (unsigned)cfg.bidirectional, (unsigned)cfg.line_settle_samples,
+                          (unsigned)cfg.hw_pixel_clock);
                     if (!GalvoController::setConfig(cfg)) {
                         // Rejected (line > SCANNER_MAX_LINE_SAMPLES, bad range, ...):
                         // do NOT start(), that would re-arm the previous scan.

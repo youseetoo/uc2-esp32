@@ -14,7 +14,7 @@
 
 #include "cJSON.h"
 #include "HighSpeedScannerCore.h"
-#include "DAC_MCP4822.h"
+#include "GalvoDAC.h"
 #include <Preferences.h>
 
 // Preferences namespace
@@ -39,6 +39,22 @@ enum GalvoCommandWord : uint8_t {
     GALVO_CMD_STOP   = 4,  // stop scanning
     GALVO_CMD_ESTOP  = 5,  // emergency stop
 };
+
+/**
+ * @brief OD 0x260F: bits 0-6 enable_trigger, bit 7 hw_pixel_clock.
+ *
+ * The clock bit is only set together with a trigger: satellites without it treat
+ * any non-zero value as "trigger on", and without triggers there is no pixel
+ * clock anyway.
+ */
+constexpr uint8_t galvoPackTrigger(uint8_t trigger, bool hwClock) {
+    return (trigger & 0x7F) ? (uint8_t)((trigger & 0x7F) | (hwClock ? 0x80 : 0)) : 0;
+}
+constexpr uint8_t galvoTriggerMode(uint8_t od) { return od & 0x7F; }
+constexpr uint8_t galvoHwClock(uint8_t od) { return od >> 7; }
+static_assert(galvoPackTrigger(1, false) == 1 && galvoPackTrigger(0, true) == 0, "old satellites");
+static_assert(galvoTriggerMode(galvoPackTrigger(1, true)) == 1 && galvoHwClock(galvoPackTrigger(1, true)) == 1 &&
+              galvoHwClock(galvoPackTrigger(1, false)) == 0, "round trip");
 
 /**
  * @brief CAN wire format header for arbitrary point transmission
@@ -138,26 +154,28 @@ public:
     
     // Command processing
     static cJSON* processCommand(cJSON* doc);
-    static cJSON* getStatus();
-    static cJSON* getConfig();
+    // Coordinates in replies are in `bits`-bit units (12 unless the host asked otherwise)
+    static cJSON* getStatus(int bits = GalvoCodes::API_BITS);
+    static cJSON* getConfig(int bits = GalvoCodes::API_BITS);
     
     // Configuration persistence
     static bool saveConfig();
     static bool loadConfig();
     
-    // Direct control (for CAN receiver)
+    // Direct control (for CAN receiver). X/Y arguments are in `bits`-bit host units
+    // (12 by default: the CAN protocol and ImSwitch) and converted to DAC codes here.
     static void start() { scanner_.start(); }
     static void stop() { scanner_.stop(); }
     // Park: stop any running scan and drive the DAC straight to (x, y).
-    static void gotoXY(uint16_t x, uint16_t y);
+    static void gotoXY(uint16_t x, uint16_t y, int bits = GalvoCodes::API_BITS);
     static bool isRunning() { return scanner_.getStatus().running; }
-    static bool setConfig(const ScanConfig& cfg) { return scanner_.setConfig(cfg); }
-    static ScanConfig getCurrentConfig() { return scanner_.getConfig(); }
-    
+    static bool setConfig(const ScanConfig& cfg, int bits = GalvoCodes::API_BITS);
+    static ScanConfig getCurrentConfig() { return scanner_.getConfig(); }  // DAC codes
+
     // Arbitrary point scan control
-    static bool setArbitraryPoints(const ArbitraryScanPoint* points, uint16_t count) { 
-        return scanner_.setArbitraryPoints(points, count); 
-    }
+    // Converts `points` in place: a second 2 KB array does not fit on the 6 KB CO_MAIN stack.
+    static bool setArbitraryPoints(ArbitraryScanPoint* points, uint16_t count,
+                                   int bits = GalvoCodes::API_BITS);
     static void setScanMode(ScanMode mode) { scanner_.setScanMode(mode); }
     static ScanMode getScanMode() { return scanner_.getScanMode(); }
     static void setTriggerMode(TriggerMode mode) { scanner_.setTriggerMode(mode); }
@@ -165,7 +183,7 @@ public:
     
 private:
     // Hardware (only used on slave)
-    static DAC_MCP4822 dac_;
+    static GalvoDAC dac_;
     static HighSpeedScannerCore scanner_;
     static Preferences prefs_;
     static bool initialized_;
@@ -173,6 +191,7 @@ private:
     static unsigned long last_status_print_;
     
     // Helpers
-    static bool parseJsonConfig(cJSON* json, ScanConfig& config);
-    static cJSON* configToJson(const ScanConfig& config);
+    static bool parseJsonConfig(cJSON* json, ScanConfig& config, int bits);
+    static cJSON* configToJson(const ScanConfig& config, int bits = GalvoCodes::API_BITS);
+    static int requestBits(cJSON* doc);  // "bits" of a JSON command, 12 if absent
 };

@@ -28,12 +28,17 @@ mv esp32_UC2_4_CAN_HYBRID.bin /Users/bene/Dropbox/Dokumente/Promotion/PROJECTS/y
 /Users/bene/.platformio/penv/bin/platformio run --target upload --environment UC2_canopen_standalone_v4_debug --upload-port /dev/cu.SLAB_USBtoUART
 /Users/bene/.platformio/penv/bin/platformio run --target upload --environment UC2_canopen_standalone_v4_release --upload-port /dev/cu.SLAB_USBtoUART
 
+
+/Users/bene/.platformio/penv/bin/platformio run --target upload --environment UC2_canopen_standalone_v3_release --upload-port /dev/cu.SLAB_USBtoUART
+
 /Users/bene/.platformio/penv/bin/platformio run --target upload --environment UC2_canopen_slave_laser_debug --upload-port /dev/cu.usbmodem1101
+
 
 
 /Users/bene/.platformio/penv/bin/platformio run --target upload --environment waveshare_esp32s3_ledarray --upload-port /dev/cu.usbmodem1101
 
 
+/Users/bene/.platformio/penv/bin/platformio run --target upload --environment UC2_canopen_master_debug --upload-port /dev/cu.SLAB_USBtoUART
 
 /Users/bene/.platformio/penv/bin/platformio run --target upload --environment UC2_canopen_master_debug --upload-port /dev/cu.SLAB_USBtoUART
 

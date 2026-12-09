@@ -303,7 +303,7 @@ Galvo mirrors with raster/line scanning
 | `0x260C` | 0 | `galvo_y_start` | I32 | rw | SDO only |  |
 | `0x260D` | 0 | `galvo_x_step` | I32 | rw | SDO only |  |
 | `0x260E` | 0 | `galvo_y_step` | I32 | rw | SDO only |  |
-| `0x260F` | 0 | `galvo_camera_trigger_mode` | U8 | rw | SDO only | 0=off, 1=per-pixel, 2=per-line, 3=per-frame |
+| `0x260F` | 0 | `galvo_camera_trigger_mode` | U8 | rw | SDO only | bits 0-6: enable_trigger (0=off, 1=on), bit 7: hw_pixel_clock |
 | `0x2610` | 0 | `galvo_points_data` | DOMAIN | wo | SDO only | Arbitrary scan point list via SDO domain (segmented) transfer. Wire format: G... |
 
 ### Pid — base `0x2700`

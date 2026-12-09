@@ -1271,8 +1271,16 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
                 ok = CANopenModule::writeSDO_u16(nodeId, UC2_OD::GALVO_T_PRE_US, 0, (uint16_t)item->valueint) && ok;
             if ((item = cJSON_GetObjectItem(config_obj, "fly_samples")))
                 ok = CANopenModule::writeSDO_u16(nodeId, UC2_OD::GALVO_T_POST_US, 0, (uint16_t)item->valueint) && ok;
-            if ((item = cJSON_GetObjectItem(config_obj, "enable_trigger")))
-                ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_CAMERA_TRIGGER_MODE, 0, (uint8_t)item->valueint) && ok;
+            // enable_trigger and hw_pixel_clock share one object (see galvoPackTrigger).
+            // Either one alone takes the ScanConfig default for the other.
+            cJSON* trig = cJSON_GetObjectItem(config_obj, "enable_trigger");
+            cJSON* hwClk = cJSON_GetObjectItem(config_obj, "hw_pixel_clock");
+            if (trig || hwClk) {
+                const ScanConfig def;
+                uint8_t od = galvoPackTrigger(trig ? (uint8_t)trig->valueint : def.enable_trigger,
+                                              hwClk ? hwClk->valueint != 0 : def.hw_pixel_clock != 0);
+                ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_CAMERA_TRIGGER_MODE, 0, od) && ok;
+            }
             // bidirectional + line_settle_samples are consumed by the scanner core
             // but had no dedicated OD entry, so they never reached the slave. Reuse
             // the two otherwise-unused galvo slots as transport containers:

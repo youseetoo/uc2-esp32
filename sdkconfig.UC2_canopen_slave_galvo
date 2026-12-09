@@ -649,7 +649,6 @@ CONFIG_ESP_SLEEP_GPIO_ENABLE_INTERNAL_RESISTORS=y
 #
 # RTC Clock Config
 #
-CONFIG_RTC_CLOCK_BBPLL_POWER_ON_WITH_USB=y
 # end of RTC Clock Config
 # end of Hardware Settings
 

@@ -23,7 +23,7 @@ static const char *TAG = "GalvoCtrl";
 #define GALVO_LOG(fmt, ...) printf("[%s] " fmt "\n", TAG, ##__VA_ARGS__)
 
 // Static member definitions
-DAC_MCP4822 GalvoController::dac_;
+GalvoDAC GalvoController::dac_;
 HighSpeedScannerCore GalvoController::scanner_;
 Preferences GalvoController::prefs_;
 bool GalvoController::initialized_ = false;
@@ -62,7 +62,7 @@ void GalvoController::setup()
               trig_pixel, trig_line, trig_frame, laser_pin);
 
     // Initialize DAC
-    GALVO_LOG("Initializing MCP4822 DAC...");
+    GALVO_LOG("Initializing %s DAC (%d bit)...", GalvoDAC::NAME, GalvoCodes::BITS);
     if (!dac_.init(sdi_pin, sck_pin, cs_pin, ldac_pin))
     {
         GALVO_LOG("ERROR: DAC initialization failed!");
@@ -71,9 +71,9 @@ void GalvoController::setup()
     GALVO_LOG("DAC initialized successfully");
 
     // Test DAC output - park at center
-    GALVO_LOG("Testing DAC - parking at center (2048, 2048)");
-    dac_.setX(2048);
-    dac_.setY(2048);
+    GALVO_LOG("Testing DAC - parking at center (%u, %u)", GalvoCodes::CENTER, GalvoCodes::CENTER);
+    dac_.setX(GalvoCodes::CENTER);
+    dac_.setY(GalvoCodes::CENTER);
     dac_.ldacPulse();
 
     // Initialize scanner
@@ -163,7 +163,7 @@ cJSON *GalvoController::get(cJSON *doc)
 {
     // Echo the request qid so the host serial layer can match this status reply
     // to its command (LOCAL/standalone analog of the REMOTE fix in DeviceRouter).
-    cJSON *resp = getStatus();
+    cJSON *resp = getStatus(requestBits(doc));
     cJSON *qidItem = doc ? cJSON_GetObjectItem(doc, "qid") : nullptr;
     if (resp && qidItem && cJSON_IsNumber(qidItem) && !cJSON_GetObjectItem(resp, "qid"))
         cJSON_AddNumberToObject(resp, "qid", qidItem->valuedouble);
@@ -192,6 +192,11 @@ cJSON *GalvoController::act(cJSON *doc)
 
     === STOP ===
     {"task":"/galvo_act", "stop":true}
+
+    === COORDINATE UNITS ===
+    x/y (config, points, galvo park, x_lut) are 12-bit units unless "bits" says otherwise:
+    {"task":"/galvo_act", "bits":16, "config":{"x_min":8000,"x_max":57535, ...}}
+    Replies use the same units; /galvo_get reports "dac" and "dac_bits" of the board.
     */
     return processCommand(doc);
 }
@@ -219,6 +224,16 @@ cJSON *GalvoController::processCommand(cJSON *doc)
 #else
     // ========== SLAVE MODE - Execute commands locally ==========
     GALVO_LOG("Slave mode - processing command");
+
+    // Coordinates in this command are in `bits`-bit units (default 12; 16 on the
+    // DAC8563 board gives full resolution). They become DAC codes here.
+    const int bits = requestBits(doc);
+    if (bits == 0) {
+        cJSON_AddBoolToObject(response, "success", false);
+        cJSON_AddStringToObject(response, "error", "bits must be 1..16");
+        return response;
+    }
+    const uint32_t vmax = GalvoCodes::maxFor(bits);
 
     // Check for stop command
     cJSON *stop_cmd = cJSON_GetObjectItem(doc, "stop");
@@ -291,16 +306,16 @@ cJSON *GalvoController::processCommand(cJSON *doc)
                 return response;
             }
             
-            points[i].x = (uint16_t)cJSON_GetNumberValue(x_item);
-            points[i].y = (uint16_t)cJSON_GetNumberValue(y_item);
-            points[i].dwell_us = (uint32_t)cJSON_GetNumberValue(dwell_item);
-            
-            // Validate coordinates
-            if (points[i].x > 4095 || points[i].y > 4095) {
+            double px = cJSON_GetNumberValue(x_item);
+            double py = cJSON_GetNumberValue(y_item);
+            if (px < 0 || py < 0 || px > vmax || py > vmax) {
                 cJSON_AddBoolToObject(response, "success", false);
-                cJSON_AddStringToObject(response, "error", "Coordinate out of range (0-4095)");
+                cJSON_AddStringToObject(response, "error", "Coordinate out of range (0 to 2^bits - 1)");
                 return response;
             }
+            points[i].x = GalvoCodes::fromBits((uint32_t)px, bits);
+            points[i].y = GalvoCodes::fromBits((uint32_t)py, bits);
+            points[i].dwell_us = (uint32_t)cJSON_GetNumberValue(dwell_item);
         }
         
         // Set points
@@ -377,7 +392,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         // drops the flyback in bidirectional mode (fly = bidir ? 0 : fly_samples)
         // and pre_samples is still a useful pre-blanking hold in both modes.
 
-        if (parseJsonConfig(config_obj, config))
+        if (parseJsonConfig(config_obj, config, bits))
         {
             if (scanner_.setConfig(config))
             {
@@ -389,7 +404,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
 
                 cJSON_AddBoolToObject(response, "success", true);
                 cJSON_AddStringToObject(response, "message", "Config applied, scanning started");
-                cJSON_AddItemToObject(response, "config", configToJson(config));
+                cJSON_AddItemToObject(response, "config", configToJson(config, bits));
             }
             else
             {
@@ -421,7 +436,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
             for (int i = 0; i < size; ++i)
             {
                 cJSON *item = cJSON_GetArrayItem(x_lut, i);
-                lut[i] = (uint16_t)cJSON_GetNumberValue(item);
+                lut[i] = GalvoCodes::fromBits((uint32_t)cJSON_GetNumberValue(item), bits);
             }
             scanner_.setXLUT(lut);
             cJSON_AddBoolToObject(response, "success", true);
@@ -443,10 +458,10 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         cJSON *ty = cJSON_GetObjectItem(galvo, "y");
         if (tx || ty)
         {
-            ScanConfig cur = scanner_.getConfig();
-            uint16_t x = tx ? (uint16_t)cJSON_GetNumberValue(tx) : cur.x_min;
-            uint16_t y = ty ? (uint16_t)cJSON_GetNumberValue(ty) : cur.y_min;
-            gotoXY(x, y);
+            ScanConfig cur = scanner_.getConfig();  // DAC codes
+            uint16_t x = tx ? (uint16_t)cJSON_GetNumberValue(tx) : GalvoCodes::toBits(cur.x_min, bits);
+            uint16_t y = ty ? (uint16_t)cJSON_GetNumberValue(ty) : GalvoCodes::toBits(cur.y_min, bits);
+            gotoXY(x, y, bits);
             cJSON_AddBoolToObject(response, "success", true);
             cJSON_AddStringToObject(response, "message", "Parked");
             return response;
@@ -456,11 +471,39 @@ cJSON *GalvoController::processCommand(cJSON *doc)
     // Default: return status
     GALVO_LOG("No specific command, returning status");
     cJSON_Delete(response);
-    return getStatus();
+    return getStatus(bits);
 #endif // CAN_CONTROLLER_CANOPEN Master/Slave mode selection
 }
 
-void GalvoController::gotoXY(uint16_t x, uint16_t y)
+int GalvoController::requestBits(cJSON *doc)
+{
+    cJSON *b = doc ? cJSON_GetObjectItem(doc, "bits") : nullptr;
+    if (!b) return GalvoCodes::API_BITS;
+    int bits = cJSON_IsNumber(b) ? (int)cJSON_GetNumberValue(b) : 0;
+    return GalvoCodes::maxFor(bits) ? bits : 0;
+}
+
+bool GalvoController::setConfig(const ScanConfig &cfg, int bits)
+{
+    ScanConfig c = cfg;
+    c.x_min = GalvoCodes::fromBits(cfg.x_min, bits);
+    c.x_max = GalvoCodes::fromBits(cfg.x_max, bits);
+    c.y_min = GalvoCodes::fromBits(cfg.y_min, bits);
+    c.y_max = GalvoCodes::fromBits(cfg.y_max, bits);
+    return scanner_.setConfig(c);
+}
+
+bool GalvoController::setArbitraryPoints(ArbitraryScanPoint *points, uint16_t count, int bits)
+{
+    if (!points || count == 0 || count > SCANNER_MAX_ARBITRARY_POINTS) return false;
+    for (uint16_t i = 0; i < count; ++i) {
+        points[i].x = GalvoCodes::fromBits(points[i].x, bits);
+        points[i].y = GalvoCodes::fromBits(points[i].y, bits);
+    }
+    return scanner_.setArbitraryPoints(points, count);
+}
+
+void GalvoController::gotoXY(uint16_t x, uint16_t y, int bits)
 {
     // Park must NOT go through a 1x1 raster: setConfig() rejects x_min==x_max
     // ("Invalid range"), and the unconditional start() that followed re-armed
@@ -469,12 +512,14 @@ void GalvoController::gotoXY(uint16_t x, uint16_t y)
     // sample), then write the DAC directly.
     scanner_.stop();
     vTaskDelay(pdMS_TO_TICKS(2)); // ponytail: no task-idle handshake; one sample period is 25 us
-    dac_.setXY(x & 0x0FFF, y & 0x0FFF);
+    const uint16_t xc = GalvoCodes::fromBits(x, bits);
+    const uint16_t yc = GalvoCodes::fromBits(y, bits);
+    dac_.setXY(xc, yc);
     dac_.ldacPulse();
-    GALVO_LOG("Parked at (%u, %u)", (unsigned)x, (unsigned)y);
+    GALVO_LOG("Parked at DAC codes (%u, %u)", (unsigned)xc, (unsigned)yc);
 }
 
-cJSON *GalvoController::getStatus()
+cJSON *GalvoController::getStatus(int bits)
 {
     cJSON *status = cJSON_CreateObject();
 
@@ -508,15 +553,18 @@ cJSON *GalvoController::getStatus()
     }
     cJSON_AddStringToObject(status, "trigger_mode", trig_str);
 
-    // Add current config
-    cJSON_AddItemToObject(status, "config", configToJson(scanner_.getConfig()));
+    // DAC identity; coordinates in "config" are in `bits`-bit units
+    cJSON_AddStringToObject(status, "dac", GalvoDAC::NAME);
+    cJSON_AddNumberToObject(status, "dac_bits", GalvoCodes::BITS);
+    cJSON_AddNumberToObject(status, "bits", bits);
+    cJSON_AddItemToObject(status, "config", configToJson(scanner_.getConfig(), bits));
 
     return status;
 }
 
-cJSON *GalvoController::getConfig()
+cJSON *GalvoController::getConfig(int bits)
 {
-    return configToJson(scanner_.getConfig());
+    return configToJson(scanner_.getConfig(), bits);
 }
 
 bool GalvoController::saveConfig()
@@ -546,6 +594,7 @@ bool GalvoController::saveConfig()
     prefs_.putUShort("overscan", cfg.overscan_samples);
     prefs_.putUChar("laser_blank", cfg.laser_blanking);
     prefs_.putUChar("hw_pix_clk", cfg.hw_pixel_clock);
+    prefs_.putUChar("dac_bits", GalvoCodes::BITS);  // x/y above are DAC codes
     prefs_.putBool("saved", true);
 
     prefs_.end();
@@ -571,10 +620,16 @@ bool GalvoController::loadConfig()
     ScanConfig cfg; // keys missing from NVS keep the ScanConfig defaults
     cfg.nx = prefs_.getUShort("nx", cfg.nx);
     cfg.ny = prefs_.getUShort("ny", cfg.ny);
-    cfg.x_min = prefs_.getUShort("x_min", cfg.x_min);
-    cfg.x_max = prefs_.getUShort("x_max", cfg.x_max);
-    cfg.y_min = prefs_.getUShort("y_min", cfg.y_min);
-    cfg.y_max = prefs_.getUShort("y_max", cfg.y_max);
+    // x/y are stored as codes of the DAC that saved them: 12 bit before "dac_bits"
+    // existed, or a firmware for the other board
+    const int sb = prefs_.getUChar("dac_bits", 12);
+    auto xy = [&](const char *key, uint16_t dflt) {
+        return GalvoCodes::fromBits(prefs_.getUShort(key, GalvoCodes::toBits(dflt, sb)), sb);
+    };
+    cfg.x_min = xy("x_min", cfg.x_min);
+    cfg.x_max = xy("x_max", cfg.x_max);
+    cfg.y_min = xy("y_min", cfg.y_min);
+    cfg.y_max = xy("y_max", cfg.y_max);
     cfg.pre_samples = prefs_.getUShort("pre_samp", cfg.pre_samples);
     cfg.fly_samples = prefs_.getUShort("fly_samp", cfg.fly_samples);
     cfg.sample_period_us = prefs_.getUShort("period_us", cfg.sample_period_us);
@@ -597,7 +652,7 @@ bool GalvoController::loadConfig()
     return scanner_.setConfig(cfg);
 }
 
-bool GalvoController::parseJsonConfig(cJSON *json, ScanConfig &cfg)
+bool GalvoController::parseJsonConfig(cJSON *json, ScanConfig &cfg, int bits)
 {
     if (!json)
         return false;
@@ -609,13 +664,13 @@ bool GalvoController::parseJsonConfig(cJSON *json, ScanConfig &cfg)
     if ((item = cJSON_GetObjectItem(json, "ny")))
         cfg.ny = (uint16_t)cJSON_GetNumberValue(item);
     if ((item = cJSON_GetObjectItem(json, "x_min")))
-        cfg.x_min = (uint16_t)cJSON_GetNumberValue(item);
+        cfg.x_min = GalvoCodes::fromBits((uint32_t)cJSON_GetNumberValue(item), bits);
     if ((item = cJSON_GetObjectItem(json, "x_max")))
-        cfg.x_max = (uint16_t)cJSON_GetNumberValue(item);
+        cfg.x_max = GalvoCodes::fromBits((uint32_t)cJSON_GetNumberValue(item), bits);
     if ((item = cJSON_GetObjectItem(json, "y_min")))
-        cfg.y_min = (uint16_t)cJSON_GetNumberValue(item);
+        cfg.y_min = GalvoCodes::fromBits((uint32_t)cJSON_GetNumberValue(item), bits);
     if ((item = cJSON_GetObjectItem(json, "y_max")))
-        cfg.y_max = (uint16_t)cJSON_GetNumberValue(item);
+        cfg.y_max = GalvoCodes::fromBits((uint32_t)cJSON_GetNumberValue(item), bits);
     if ((item = cJSON_GetObjectItem(json, "pre_samples")))
         cfg.pre_samples = (uint16_t)cJSON_GetNumberValue(item);
     if ((item = cJSON_GetObjectItem(json, "fly_samples")))
@@ -649,16 +704,16 @@ bool GalvoController::parseJsonConfig(cJSON *json, ScanConfig &cfg)
     return true;
 }
 
-cJSON *GalvoController::configToJson(const ScanConfig &cfg)
+cJSON *GalvoController::configToJson(const ScanConfig &cfg, int bits)
 {
     cJSON *json = cJSON_CreateObject();
 
     cJSON_AddNumberToObject(json, "nx", cfg.nx);
     cJSON_AddNumberToObject(json, "ny", cfg.ny);
-    cJSON_AddNumberToObject(json, "x_min", cfg.x_min);
-    cJSON_AddNumberToObject(json, "x_max", cfg.x_max);
-    cJSON_AddNumberToObject(json, "y_min", cfg.y_min);
-    cJSON_AddNumberToObject(json, "y_max", cfg.y_max);
+    cJSON_AddNumberToObject(json, "x_min", GalvoCodes::toBits(cfg.x_min, bits));
+    cJSON_AddNumberToObject(json, "x_max", GalvoCodes::toBits(cfg.x_max, bits));
+    cJSON_AddNumberToObject(json, "y_min", GalvoCodes::toBits(cfg.y_min, bits));
+    cJSON_AddNumberToObject(json, "y_max", GalvoCodes::toBits(cfg.y_max, bits));
     cJSON_AddNumberToObject(json, "pre_samples", cfg.pre_samples);
     cJSON_AddNumberToObject(json, "fly_samples", cfg.fly_samples);
     cJSON_AddNumberToObject(json, "sample_period_us", cfg.sample_period_us);

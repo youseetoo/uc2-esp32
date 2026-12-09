@@ -56,7 +56,7 @@ HighSpeedScannerCore::HighSpeedScannerCore()
     // until then, so CAN masters that never init() stay memory-free.
 
     // Initialize arbitrary point buffer with default center point
-    arbitrary_points_[0] = ArbitraryScanPoint(2048, 2048, 1000);
+    arbitrary_points_[0] = ArbitraryScanPoint(GalvoCodes::CENTER, GalvoCodes::CENTER, 1000);
     arbitrary_point_count_ = 0;  // Start with no points (disabled)
 }
 
@@ -75,7 +75,7 @@ HighSpeedScannerCore::~HighSpeedScannerCore()
     delete[] x_map_;
 }
 
-bool HighSpeedScannerCore::init(DAC_MCP4822* dac, int trigger_pin_pixel,
+bool HighSpeedScannerCore::init(GalvoDAC* dac, int trigger_pin_pixel,
                                  int trigger_pin_line, int trigger_pin_frame,
                                  int laser_pin)
 {
@@ -171,8 +171,8 @@ bool HighSpeedScannerCore::setConfig(const ScanConfig& config)
         return false;
     }
     
-    if (config.x_max > 4095 || config.y_max > 4095) {
-        SCANNER_LOG("ERROR: Range exceeds 12-bit DAC limit (4095)");
+    if (config.x_max > GalvoCodes::MAX || config.y_max > GalvoCodes::MAX) {
+        SCANNER_LOG("ERROR: Range exceeds the DAC limit (%u)", (unsigned)GalvoCodes::MAX);
         return false;
     }
 
@@ -199,9 +199,8 @@ bool HighSpeedScannerCore::setArbitraryPoints(const ArbitraryScanPoint* points, 
     for (uint16_t i = 0; i < count; ++i) {
         arbitrary_points_[i] = points[i];
         
-        // Clamp coordinates to 12-bit range
-        if (arbitrary_points_[i].x > 4095) arbitrary_points_[i].x = 4095;
-        if (arbitrary_points_[i].y > 4095) arbitrary_points_[i].y = 4095;
+        arbitrary_points_[i].x = clampCode(arbitrary_points_[i].x);
+        arbitrary_points_[i].y = clampCode(arbitrary_points_[i].y);
     }
     
     arbitrary_point_count_ = count;
@@ -256,7 +255,7 @@ void HighSpeedScannerCore::setXLUT(const uint16_t* lut256)
         int idx = (x * (SCANNER_X_LUT_N - 1) + 2047) / 4095;
         if (idx < 0) idx = 0;
         if (idx >= SCANNER_X_LUT_N) idx = SCANNER_X_LUT_N - 1;
-        x_map_[x] = lut256[idx] & 0x0FFF;
+        x_map_[x] = clampCode(lut256[idx]);
     }
     x_map_valid_ = true;
     SCANNER_LOG("X LUT updated");
@@ -320,38 +319,38 @@ void HighSpeedScannerCore::buildLineProfile()
 
     // ---- Forward profile: pre @ start_x | ov ramp | nx ramp | ov ramp | [fly] | settle ----
     for (uint32_t i = 0; i < config_.pre_samples; ++i) {
-        line_x_[k++] = clamp12((int)(start_x + 0.5f));
+        line_x_[k++] = clampCode((int)(start_x + 0.5f));
     }
     for (uint32_t i = 0; i < ov; ++i) { // lead-in overscan: start_x -> x_min (exclusive)
-        line_x_[k++] = clamp12((int)(start_x + slope * (float)i + 0.5f));
+        line_x_[k++] = clampCode((int)(start_x + slope * (float)i + 0.5f));
     }
     img_start_ = (uint16_t)k;
     if (config_.nx <= 1) {
         line_x_[k++] = config_.x_min;
     } else {
         for (uint32_t i = 0; i < config_.nx; ++i) {
-            line_x_[k++] = clamp12((int)((float)config_.x_min + slope * (float)i + 0.5f));
+            line_x_[k++] = clampCode((int)((float)config_.x_min + slope * (float)i + 0.5f));
         }
     }
     img_end_ = (uint16_t)k;
     for (uint32_t i = 1; i <= ov; ++i) { // lead-out overscan: x_max -> end_x
-        line_x_[k++] = clamp12((int)((float)config_.x_max + slope * (float)i + 0.5f));
+        line_x_[k++] = clampCode((int)((float)config_.x_max + slope * (float)i + 0.5f));
     }
     // Flyback (cosine ease from end_x back to start_x) - unidirectional only
     if (fly == 1) {
-        line_x_[k++] = clamp12((int)(start_x + 0.5f));
+        line_x_[k++] = clampCode((int)(start_x + 0.5f));
     } else if (fly > 1) {
         for (uint32_t i = 0; i < fly; ++i) {
             float t = (float)i / (float)(fly - 1);
             float s = 0.5f - 0.5f * cosf((float)M_PI * t);
-            line_x_[k++] = clamp12((int)(end_x + (start_x - end_x) * s + 0.5f));
+            line_x_[k++] = clampCode((int)(end_x + (start_x - end_x) * s + 0.5f));
         }
     }
     // Settle region: hold at the position the next line starts from
     // (start_x after flyback; end_x in bidirectional mode)
     const float settle_x = bidir ? end_x : start_x;
     for (uint32_t i = 0; i < config_.line_settle_samples; ++i) {
-        line_x_[k++] = clamp12((int)(settle_x + 0.5f));
+        line_x_[k++] = clampCode((int)(settle_x + 0.5f));
     }
     line_len_ = (uint16_t)k;
 
@@ -368,13 +367,20 @@ uint16_t HighSpeedScannerCore::computeY(uint16_t line) const
     if (config_.ny <= 1) return config_.y_min;
     int32_t dy = (int32_t)config_.y_max - (int32_t)config_.y_min;
     int32_t y = (int32_t)config_.y_min + (dy * (int32_t)line) / (int32_t)(config_.ny - 1);
-    return clamp12(y);
+    return clampCode(y);
 }
 
 uint16_t HighSpeedScannerCore::applyXMap(uint16_t x) const
 {
     if (!x_map_valid_ || !x_map_) return x;
-    return x_map_[x & 0x0FFF];
+    // x_map_ holds 4096 entries at 12-bit steps; a 16-bit DAC interpolates between them
+    constexpr int SHIFT = GalvoCodes::BITS - 12;
+    if (SHIFT <= 0) return x_map_[x & 0x0FFF];
+    const uint32_t i = x >> SHIFT;
+    const int32_t frac = x & ((1 << SHIFT) - 1);
+    const int32_t a = x_map_[i];
+    const int32_t b = x_map_[i < 4095 ? i + 1 : i];
+    return clampCode(a + (((b - a) * frac) >> SHIFT));
 }
 
 void HighSpeedScannerCore::triggerPulsePixel()
@@ -700,6 +706,9 @@ void HighSpeedScannerCore::scannerTask()
 
         // Route to appropriate scan implementation based on mode
         if (current_mode == SCAN_MODE_ARBITRARY) {
+            // Points switch the pixel pin by GPIO: take it back from the RMT,
+            // which still owns it after a raster with hw_pixel_clock
+            disableHwPixelClock();
             executeArbitraryPointScan();
             
             // Check if we should continue looping
@@ -775,13 +784,13 @@ void HighSpeedScannerCore::scannerTask()
 
             // Compute Y position - lock only for the computation
             xSemaphoreTake(config_mutex_, portMAX_DELAY);
-            uint16_t y12 = computeY(ly);
+            uint16_t yc = computeY(ly);
             bool do_lut = (config_.apply_x_lut != 0) && x_map_valid_;
             uint16_t sp_us = config_.sample_period_us;
             xSemaphoreGive(config_mutex_);
 
             // Set Y position once per line
-            dac_->setY(y12);
+            dac_->setY(yc);
             dac_->ldacPulse();
 
             // LINE/FRAME MARKERS at line start (during the pre-blanking hold,
@@ -859,11 +868,11 @@ void HighSpeedScannerCore::scannerTask()
                 // Odd bidirectional lines: mirror around the ramp center on
                 // the fly (one subtraction; keeps the reverse profile without
                 // a second 8 KB buffer)
-                uint16_t x12 = reverse_line
-                    ? clamp12(mirror_sum_ - (int32_t)line_x_[i])
+                uint16_t xc = reverse_line
+                    ? clampCode(mirror_sum_ - (int32_t)line_x_[i])
                     : line_x_[i];
-                if (do_lut) x12 = applyXMap(x12);
-                dac_->setX(x12);
+                if (do_lut) xc = applyXMap(xc);
+                dac_->setX(xc);
                 dac_->ldacPulse();
 
                 // Feed the task watchdog within the line too (a stalled SPI
@@ -961,16 +970,16 @@ void HighSpeedScannerCore::executeArbitraryPointScan()
         const ArbitraryScanPoint& pt = points[pt_idx];
         
         // Apply X correction LUT if enabled
-        uint16_t x12 = pt.x;
+        uint16_t xc = pt.x;
         xSemaphoreTake(config_mutex_, portMAX_DELAY);
         bool do_lut = (config_.apply_x_lut != 0) && x_map_valid_;
         xSemaphoreGive(config_mutex_);
         
         if (do_lut) {
-            x12 = applyXMap(x12);
+            xc = applyXMap(xc);
         }
         
-        uint16_t y12 = pt.y;
+        uint16_t yc = pt.y;
         
         // Trigger LOW during movement (unless continuous/manual override)
         if (trig_mode == TRIGGER_AUTO) {
@@ -978,8 +987,8 @@ void HighSpeedScannerCore::executeArbitraryPointScan()
         }
         
         // Move to position
-        dac_->setX(x12);
-        dac_->setY(y12);
+        dac_->setX(xc);
+        dac_->setY(yc);
         dac_->ldacPulse();
         
         // Short settling time after movement (allow galvos to reach position)

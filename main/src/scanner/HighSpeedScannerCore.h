@@ -31,12 +31,50 @@ constexpr int SCANNER_X_LUT_N = 256;
 // Maximum number of arbitrary scan points
 constexpr int SCANNER_MAX_ARBITRARY_POINTS = 256;
 
+// Circle (ring) scan limits: samples per turn and the shortest sample period
+// one DAC update (both channels + LDAC) is given
+constexpr int SCANNER_MIN_CIRCLE_POINTS = 8;
+constexpr int SCANNER_MAX_CIRCLE_POINTS = 1024;
+constexpr uint32_t SCANNER_MIN_CIRCLE_SAMPLE_US = 10;
+// Pause per raster line / per circle turn that lets lower-priority tasks on core 0
+// run (serial replies, CAN, IDLE0); a circle takes it out of its turn period
+constexpr uint32_t SCANNER_HOST_SLOT_US = 200;
+
 /**
  * @brief Scan mode enumeration
  */
 enum ScanMode {
     SCAN_MODE_RASTER = 0,     // Traditional raster scanning
-    SCAN_MODE_ARBITRARY = 1   // Arbitrary point list scanning
+    SCAN_MODE_ARBITRARY = 1,  // Arbitrary point list scanning
+    SCAN_MODE_CIRCLE = 2      // Continuous circle (ring TIRF, spinning spot)
+};
+
+/**
+ * @brief Circle (ring) scan configuration, native DAC codes.
+ *
+ * The beam turns around (cx, cy) on an ellipse with half axes rx, ry (equal for a
+ * circle; unequal to compensate different X/Y driver gains). One turn takes
+ * period_us and is sampled at `points` equidistant angles, without a pause
+ * between turns. A pulse on the frame pin marks the start of every
+ * `trigger_every`-th turn (camera trigger); with rx2/ry2 set the radius
+ * alternates between (rx, ry) and (rx2, ry2) at each of these frame starts
+ * (two laser lines in alternate frames).
+ */
+struct CircleConfig {
+    uint16_t cx = GalvoCodes::CENTER;   // centre X, DAC code
+    uint16_t cy = GalvoCodes::CENTER;   // centre Y, DAC code
+    uint16_t rx = 0;                    // half axis X, DAC codes
+    uint16_t ry = 0;                    // half axis Y, DAC codes
+    uint16_t rx2 = 0;                   // second radius X (0 = none)
+    uint16_t ry2 = 0;                   // second radius Y (0 = none)
+    uint16_t points = 100;              // samples per turn
+    uint32_t period_us = 5000;          // one turn (200 Hz)
+    uint32_t turns = 0;                 // turns to run, 0 = until stopped
+    uint16_t trigger_every = 0;         // frame pulse every n turns, 0 = no pulse
+    int32_t  phase_mdeg = 0;            // start angle, millidegrees
+    uint8_t  line_trigger = 0;          // pulse on the line pin at every turn start
+    uint8_t  laser_gate = 0;            // laser pin HIGH while the circle runs
+    uint16_t trig_width_us = 10;        // marker pulse width
 };
 
 /**
@@ -200,7 +238,19 @@ public:
     bool setArbitraryPoints(const ArbitraryScanPoint* points, uint16_t count);
 
     /**
-     * @brief Set scan mode (RASTER or ARBITRARY)
+     * @brief Set the circle (ring) configuration, DAC codes
+     * @return false if the circle leaves the DAC range or the timing is too fast;
+     *         `why` (optional) then names the reason
+     */
+    bool setCircleConfig(const CircleConfig& cfg, const char** why = nullptr);
+
+    /**
+     * @brief Current circle configuration (DAC codes)
+     */
+    const CircleConfig& getCircleConfig() const { return circle_cfg_; }
+
+    /**
+     * @brief Set scan mode (RASTER, ARBITRARY or CIRCLE)
      * @param mode Scan mode
      */
     void setScanMode(ScanMode mode);
@@ -322,7 +372,18 @@ private:
     
     // Arbitrary point scanning helpers
     void executeArbitraryPointScan();
-    
+
+    // Circle scan: unit circle table (Q15) for circle_cfg_.points samples,
+    // heap-allocated on the first circle so masters never pay for it
+    CircleConfig circle_cfg_;
+    int16_t* circle_cos_ = nullptr;
+    int16_t* circle_sin_ = nullptr;
+    uint16_t circle_table_n_ = 0;
+    bool buildCircleTable(uint16_t n);
+    // Runs turns until stopped, reconfigured or the turn count is reached;
+    // slot_timer is the scanner task's host-slot timer (esp_timer_handle_t)
+    void executeCircleScan(void* slot_timer);
+
     static inline uint16_t clampCode(int32_t v) {
         if (v < 0) return 0;
         if (v > GalvoCodes::MAX) return GalvoCodes::MAX;

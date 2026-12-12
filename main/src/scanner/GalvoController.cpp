@@ -185,6 +185,17 @@ cJSON *GalvoController::act(cJSON *doc)
     With trigger mode: # TODO: Check if this is actually working, right now it produces weird issues
     {"task":"/galvo_act", "laser_trigger":"CONTINUOUS", "points":[{"x":1024,"y":2048,"dwell_us":500},{"x":2000,"y":2500,"dwell_us":500}]}
     {"task":"/galvo_act", "laser_trigger": "AUTO", "points": [{"x": 299, "y": 199, "dwell_us": 500, "laser_intensity": 128}, {"x": 440, "y": 270, "dwell_us": 500, "laser_intensity": 128}]}'
+    === CIRCLE (ring TIRF, spinning spot) ===
+    {"task":"/galvo_act", "circle": {"cx":2048, "cy":2048, "r":300, "points":100, "period_us":5000}}
+    {"task":"/galvo_act", "circle": {"r":300, "freq_hz":200, "trigger_every":10, "line_trigger":true}}
+    {"task":"/galvo_act", "circle": {"rx":300, "ry":310, "r2":340, "trigger_every":10, "turns":200}}
+    cx/cy centre, r or rx/ry radius (12-bit units unless "bits"), points per turn (8-1024),
+    period_us or freq_hz per turn (one 200 us host slot is taken out of it), turns (0 = until
+    stopped), trigger_every = frame pin pulse every n turns (0 = none), r2/rx2/ry2 = radius on
+    every other frame, phase_deg = start angle, line_trigger = line pin pulse every turn,
+    laser_gate = laser pin HIGH while circling, trig_width_us = marker width (default 10).
+    {"task":"/galvo_act", "stop":true}
+
     === TRIGGER OVERRIDE ===
     {"task":"/galvo_act", "laser_trigger":"HIGH"}
     {"task":"/galvo_act", "laser_trigger":"LOW"}
@@ -375,6 +386,28 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         return response;
     }
 
+    // Circle (ring TIRF): {"circle": {"r": 300, "period_us": 5000, ...}}
+    cJSON *circle_obj = cJSON_GetObjectItem(doc, "circle");
+    if (circle_obj)
+    {
+        CircleConfig circle;
+        const char *why = nullptr;
+        if (!parseCircleJson(circle_obj, bits, circle, &why) || !setCircle(circle, bits, &why))
+        {
+            cJSON_AddBoolToObject(response, "success", false);
+            cJSON_AddStringToObject(response, "error", why ? why : "Invalid circle");
+            return response;
+        }
+        scanner_.setScanMode(SCAN_MODE_CIRCLE);
+        scanner_.start();
+        GALVO_LOG("CIRCLE started");
+        cJSON_AddBoolToObject(response, "success", true);
+        cJSON_AddStringToObject(response, "message", "Circle started");
+        cJSON_AddItemToObject(response, "circle",
+                              circleToJson(scanner_.getCircleConfig(), GalvoCodes::BITS, bits));
+        return response;
+    }
+
     // Check for config object (from JSON API)
     cJSON *config_obj = cJSON_GetObjectItem(doc, "config");
     if (config_obj)
@@ -540,8 +573,15 @@ cJSON *GalvoController::getStatus(int bits)
 
     // Add scan mode information
     ScanMode mode = scanner_.getScanMode();
-    cJSON_AddStringToObject(status, "scan_mode", (mode == SCAN_MODE_RASTER) ? "RASTER" : "ARBITRARY");
-    
+    cJSON_AddStringToObject(status, "scan_mode", (mode == SCAN_MODE_RASTER) ? "RASTER"
+                                                 : (mode == SCAN_MODE_CIRCLE) ? "CIRCLE" : "ARBITRARY");
+    if (mode == SCAN_MODE_CIRCLE)
+    {
+        cJSON_AddNumberToObject(status, "turns_done", s.current_frame);
+        cJSON_AddItemToObject(status, "circle",
+                              circleToJson(scanner_.getCircleConfig(), GalvoCodes::BITS, bits));
+    }
+
     // Add trigger mode information
     TriggerMode trig_mode = scanner_.getTriggerMode();
     const char* trig_str = "AUTO";
@@ -728,4 +768,162 @@ cJSON *GalvoController::configToJson(const ScanConfig &cfg, int bits)
     cJSON_AddNumberToObject(json, "laser_blanking", cfg.laser_blanking);
     cJSON_AddNumberToObject(json, "hw_pixel_clock", cfg.hw_pixel_clock);
     return json;
+}
+
+// ---------------------------------------------------------------------------
+// Circle (ring) scan
+// ---------------------------------------------------------------------------
+
+// Value in `from`-bit units -> `to`-bit units (rounded when narrowing)
+static uint32_t rescaleBits(uint32_t v, int from, int to)
+{
+    if (from == to) return v;
+    if (to > from) return v << (to - from);
+    return (v + (1u << (from - to - 1))) >> (from - to);
+}
+
+bool GalvoController::setCircle(const CircleConfig &host, int bits, const char **why)
+{
+    CircleConfig c = host;
+    c.cx = GalvoCodes::fromBits(host.cx, bits);
+    c.cy = GalvoCodes::fromBits(host.cy, bits);
+    c.rx = GalvoCodes::fromBits(host.rx, bits);
+    c.ry = GalvoCodes::fromBits(host.ry, bits);
+    c.rx2 = GalvoCodes::fromBits(host.rx2, bits);
+    c.ry2 = GalvoCodes::fromBits(host.ry2, bits);
+    return scanner_.setCircleConfig(c, why);
+}
+
+bool GalvoController::parseCircleJson(cJSON *json, int bits, CircleConfig &out, const char **why)
+{
+    auto fail = [&](const char *msg) {
+        if (why) *why = msg;
+        return false;
+    };
+    if (!json || !cJSON_IsObject(json)) return fail("circle must be an object");
+    const uint32_t vmax = GalvoCodes::maxFor(bits);
+    if (!vmax) return fail("bits must be 1..16");
+
+    auto num = [&](const char *key, double dflt) {
+        cJSON *it = cJSON_GetObjectItem(json, key);
+        return (it && cJSON_IsNumber(it)) ? cJSON_GetNumberValue(it) : dflt;
+    };
+    auto flag = [&](const char *key) {
+        cJSON *it = cJSON_GetObjectItem(json, key);
+        return it && (cJSON_IsTrue(it) || (cJSON_IsNumber(it) && it->valueint != 0));
+    };
+
+    const double centre = (double)(vmax + 1) / 2.0;
+    const double r = num("r", 0), r2 = num("r2", 0);
+    const double v[6] = {num("cx", centre), num("cy", centre), num("rx", r), num("ry", r),
+                         num("rx2", r2), num("ry2", r2)};
+    for (double x : v)
+        if (x < 0 || x > vmax) return fail("cx, cy and radii must be 0 .. 2^bits - 1");
+
+    CircleConfig c;
+    c.cx = (uint16_t)lround(v[0]);
+    c.cy = (uint16_t)lround(v[1]);
+    c.rx = (uint16_t)lround(v[2]);
+    c.ry = (uint16_t)lround(v[3]);
+    c.rx2 = (uint16_t)lround(v[4]);
+    c.ry2 = (uint16_t)lround(v[5]);
+    if (c.rx == 0 && c.ry == 0) return fail("give r (or rx and ry) > 0");
+
+    const double pts = num("points", 100);
+    if (pts < SCANNER_MIN_CIRCLE_POINTS || pts > SCANNER_MAX_CIRCLE_POINTS)
+        return fail("points must be 8..1024");
+    c.points = (uint16_t)pts;
+
+    double period = num("period_us", 0);
+    const double freq = num("freq_hz", 0);
+    if (period <= 0 && freq > 0) period = 1e6 / freq;
+    if (period <= 0) period = 5000;
+    if (period > 60e6) return fail("period_us must be <= 60 s");
+    c.period_us = (uint32_t)lround(period);
+
+    const double turns = num("turns", 0);
+    if (turns < 0 || turns > 4e9) return fail("turns must be >= 0");
+    c.turns = (uint32_t)turns;
+    const double every = num("trigger_every", 0);
+    if (every < 0 || every > 65535) return fail("trigger_every must be 0..65535");
+    c.trigger_every = (uint16_t)every;
+    c.phase_mdeg = (int32_t)lround(fmod(num("phase_deg", 0), 360.0) * 1000.0);
+    c.line_trigger = flag("line_trigger") ? 1 : 0;
+    c.laser_gate = flag("laser_gate") ? 1 : 0;
+    const double width = num("trig_width_us", 10);
+    if (width < 0 || width > 1000) return fail("trig_width_us must be 0..1000");
+    c.trig_width_us = (uint16_t)width;
+
+    out = c;
+    return true;
+}
+
+cJSON *GalvoController::circleToJson(const CircleConfig &cfg, int cfgBits, int bits)
+{
+    auto pos = [&](uint16_t v) { return (double)rescaleBits(v, cfgBits, bits); };
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddNumberToObject(json, "cx", pos(cfg.cx));
+    cJSON_AddNumberToObject(json, "cy", pos(cfg.cy));
+    cJSON_AddNumberToObject(json, "rx", pos(cfg.rx));
+    cJSON_AddNumberToObject(json, "ry", pos(cfg.ry));
+    cJSON_AddNumberToObject(json, "rx2", pos(cfg.rx2));
+    cJSON_AddNumberToObject(json, "ry2", pos(cfg.ry2));
+    cJSON_AddNumberToObject(json, "points", cfg.points);
+    cJSON_AddNumberToObject(json, "period_us", cfg.period_us);
+    cJSON_AddNumberToObject(json, "turns", cfg.turns);
+    cJSON_AddNumberToObject(json, "trigger_every", cfg.trigger_every);
+    cJSON_AddNumberToObject(json, "phase_deg", cfg.phase_mdeg / 1000.0);
+    cJSON_AddBoolToObject(json, "line_trigger", cfg.line_trigger != 0);
+    cJSON_AddBoolToObject(json, "laser_gate", cfg.laser_gate != 0);
+    cJSON_AddNumberToObject(json, "trig_width_us", cfg.trig_width_us);
+    if (cfg.points && cfg.period_us > SCANNER_HOST_SLOT_US)
+        cJSON_AddNumberToObject(json, "sample_period_us",
+                                (cfg.period_us - SCANNER_HOST_SLOT_US) / cfg.points);
+    if (cfg.period_us)
+        cJSON_AddNumberToObject(json, "turn_hz", 1e6 / cfg.period_us);
+    cJSON_AddNumberToObject(json, "bits", bits);
+    return json;
+}
+
+void GalvoController::circleToCan(const CircleConfig &host, int bits, int32_t *subs)
+{
+    using namespace GalvoCircleSub;
+    auto up = [&](uint16_t v) { return (int32_t)rescaleBits(v, bits, CAN_BITS); };
+    subs[SUB_CX - 1] = up(host.cx);
+    subs[SUB_CY - 1] = up(host.cy);
+    subs[SUB_RX - 1] = up(host.rx);
+    subs[SUB_RY - 1] = up(host.ry);
+    subs[SUB_RX2 - 1] = up(host.rx2);
+    subs[SUB_RY2 - 1] = up(host.ry2);
+    subs[SUB_POINTS - 1] = host.points;
+    subs[SUB_PERIOD_US - 1] = (int32_t)host.period_us;
+    subs[SUB_TURNS - 1] = (int32_t)host.turns;
+    subs[SUB_TRIGGER_EVERY - 1] = host.trigger_every;
+    subs[SUB_PHASE_MDEG - 1] = host.phase_mdeg;
+    subs[SUB_FLAGS - 1] = (int32_t)((host.line_trigger ? FLAG_LINE_TRIGGER : 0) |
+                                (host.laser_gate ? FLAG_LASER_GATE : 0));
+    subs[SUB_TRIG_WIDTH_US - 1] = host.trig_width_us;
+}
+
+CircleConfig GalvoController::circleFromCan(const int32_t *subs)
+{
+    using namespace GalvoCircleSub;
+    auto u16 = [](int32_t v) { return (uint16_t)(v < 0 ? 0 : (v > 65535 ? 65535 : v)); };
+    CircleConfig c;
+    c.cx = u16(subs[SUB_CX - 1]);
+    c.cy = u16(subs[SUB_CY - 1]);
+    c.rx = u16(subs[SUB_RX - 1]);
+    c.ry = u16(subs[SUB_RY - 1]);
+    c.rx2 = u16(subs[SUB_RX2 - 1]);
+    c.ry2 = u16(subs[SUB_RY2 - 1]);
+    c.points = u16(subs[SUB_POINTS - 1]);
+    c.period_us = (uint32_t)(subs[SUB_PERIOD_US - 1] < 0 ? 0 : subs[SUB_PERIOD_US - 1]);
+    c.turns = (uint32_t)(subs[SUB_TURNS - 1] < 0 ? 0 : subs[SUB_TURNS - 1]);
+    c.trigger_every = u16(subs[SUB_TRIGGER_EVERY - 1]);
+    c.phase_mdeg = subs[SUB_PHASE_MDEG - 1];
+    const uint32_t flags = (uint32_t)subs[SUB_FLAGS - 1];
+    c.line_trigger = (flags & FLAG_LINE_TRIGGER) ? 1 : 0;
+    c.laser_gate = (flags & FLAG_LASER_GATE) ? 1 : 0;
+    c.trig_width_us = u16(subs[SUB_TRIG_WIDTH_US - 1]);
+    return c;
 }

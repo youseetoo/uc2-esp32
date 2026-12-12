@@ -165,6 +165,7 @@ class OD:
     GALVO_Y_STEP = 0x260E
     GALVO_CAMERA_TRIGGER_MODE = 0x260F
     GALVO_POINTS_DATA = 0x2610
+    GALVO_CIRCLE = 0x2611
 
     # PID — Generic PID controller (e.g. for focus stabilization)
     PID_SETPOINT = 0x2700
@@ -319,6 +320,7 @@ OD_NAMES = {
     0x260E: 'galvo_y_step',
     0x260F: 'galvo_camera_trigger_mode',
     0x2610: 'galvo_points_data',
+    0x2611: 'galvo_circle',
     0x2700: 'pid_setpoint',
     0x2701: 'pid_actual_value',
     0x2702: 'pid_kp',

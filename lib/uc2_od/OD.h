@@ -220,6 +220,8 @@ typedef struct {
     int32_t  x260E_galvo_y_step;
     uint8_t  x260F_galvo_camera_trigger_mode;
     // 0x2610 galvo_points_data — DOMAIN (handled by OD extension callback, no RAM backing)
+    // 0x2611 galvo_circle: 13 x int32, sub-indices in GalvoCircleSub (scanner/GalvoController.h)
+    int32_t  x2611_galvo_circle[13];
     // system
     uint32_t x2503_uptime_seconds;
     uint32_t x2504_free_heap_bytes;

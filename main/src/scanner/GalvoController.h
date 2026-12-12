@@ -38,7 +38,26 @@ enum GalvoCommandWord : uint8_t {
     GALVO_CMD_RASTER = 3,  // raster scan
     GALVO_CMD_STOP   = 4,  // stop scanning
     GALVO_CMD_ESTOP  = 5,  // emergency stop
+    GALVO_CMD_CIRCLE = 6,  // circle (ring) scan with the parameters in OD 0x2611
 };
+
+/**
+ * @brief OD 0x2611 (galvo_circle), an array of int32: what each sub-index carries.
+ *
+ * Centre and radii travel in 16-bit units (CAN_BITS) so the DAC8563 board keeps
+ * its full resolution; a 12-bit host value v is sent as v << 4. Master
+ * (DeviceRouter) and slave (CANopenModule) both use circleToCan / circleFromCan.
+ */
+namespace GalvoCircleSub {
+// SUB_ prefix: Arduino defines RX, RX2, TX ... as pin macros
+constexpr uint8_t SUB_CX = 1, SUB_CY = 2, SUB_RX = 3, SUB_RY = 4, SUB_POINTS = 5,
+                  SUB_PERIOD_US = 6, SUB_TURNS = 7, SUB_TRIGGER_EVERY = 8, SUB_PHASE_MDEG = 9,
+                  SUB_RX2 = 10, SUB_RY2 = 11, SUB_FLAGS = 12, SUB_TRIG_WIDTH_US = 13;
+constexpr uint8_t COUNT = 13;
+constexpr int CAN_BITS = 16;
+constexpr uint32_t FLAG_LINE_TRIGGER = 1u << 0;
+constexpr uint32_t FLAG_LASER_GATE = 1u << 1;
+}  // namespace GalvoCircleSub
 
 /**
  * @brief OD 0x260F: bits 0-6 enable_trigger, bit 7 hw_pixel_clock.
@@ -180,7 +199,19 @@ public:
     static ScanMode getScanMode() { return scanner_.getScanMode(); }
     static void setTriggerMode(TriggerMode mode) { scanner_.setTriggerMode(mode); }
     static TriggerMode getTriggerMode() { return scanner_.getTriggerMode(); }
-    
+
+    // Circle (ring) scan. `host` holds centre and radii in `bits`-bit units.
+    static bool setCircle(const CircleConfig& host, int bits = GalvoCodes::API_BITS,
+                          const char** why = nullptr);
+    // {"cx","cy","r"|"rx","ry", "r2"|"rx2","ry2", "points", "period_us"|"freq_hz",
+    //  "turns", "trigger_every", "phase_deg", "line_trigger", "laser_gate",
+    //  "trig_width_us"} -> config in `bits`-bit units; false + why on bad input
+    static bool parseCircleJson(cJSON* json, int bits, CircleConfig& out, const char** why);
+    static cJSON* circleToJson(const CircleConfig& cfg, int cfgBits, int bits);
+    // OD 0x2611 wire format (see GalvoCircleSub); `subs` has GalvoCircleSub::COUNT entries
+    static void circleToCan(const CircleConfig& host, int bits, int32_t* subs);
+    static CircleConfig circleFromCan(const int32_t* subs);  // 16-bit units
+
 private:
     // Hardware (only used on slave)
     static GalvoDAC dac_;

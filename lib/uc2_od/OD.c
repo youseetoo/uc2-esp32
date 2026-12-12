@@ -21,6 +21,7 @@
 static uint8_t sub0_2 = 2;
 static uint8_t sub0_4 = 4;
 static uint8_t sub0_8 = 8;
+static uint8_t sub0_13 = 13;
 
 /*******************************************************************************
  * Persistent communication parameters
@@ -325,6 +326,7 @@ typedef struct {
     OD_obj_var_t    o_260E_galvo_y_step;
     OD_obj_var_t    o_260F_galvo_camera_trigger_mode;
     OD_obj_var_t    o_2610_galvo_points_data;
+    OD_obj_array_t  o_2611_galvo_circle;
     /* UC2 system (0x2500-0x250A) */
     OD_obj_var_t    o_2500_firmware_version_string;
     OD_obj_var_t    o_2501_board_name;
@@ -884,6 +886,15 @@ static CO_PROGMEM ODObjs_t ODObjs = {
         .attribute = ODA_SDO_RW,
         .dataLength = 0
     },
+    /* 0x2611 — galvo circle (ring) parameters, 13 x int32 (sub-indices: GalvoCircleSub) */
+    .o_2611_galvo_circle = {
+        .dataOrig0 = &sub0_13,
+        .dataOrig  = &OD_RAM.x2611_galvo_circle[0],
+        .attribute0 = ODA_SDO_R,
+        .attribute   = ODA_SDO_RW | ODA_MB,
+        .dataElementLength = 4,
+        .dataElementSizeof = sizeof(int32_t)
+    },
     /* -----------------------------------------------------------------------
      * UC2 system (0x2500-0x250A)
      * ----------------------------------------------------------------------- */
@@ -1126,6 +1137,7 @@ static OD_ATTR_OD OD_entry_t ODList[] = {
     {0x260E, 0x01, ODT_VAR, &ODObjs.o_260E_galvo_y_step,               NULL},
     {0x260F, 0x01, ODT_VAR, &ODObjs.o_260F_galvo_camera_trigger_mode,  NULL},
     {0x2610, 0x01, ODT_VAR, &ODObjs.o_2610_galvo_points_data,          NULL},
+    {0x2611, 0x0E, ODT_ARR, &ODObjs.o_2611_galvo_circle,               NULL},
     /* UC2 OTA */
     {0x2F00, 0x01, ODT_VAR, &ODObjs.o_2F00_ota_firmware_data,           NULL},
     {0x2F01, 0x01, ODT_VAR, &ODObjs.o_2F01_ota_firmware_size,           NULL},

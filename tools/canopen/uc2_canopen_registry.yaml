@@ -1235,12 +1235,15 @@ modules:
         sub_indices: 0
         default: 0
         description: |
-          0 = idle
+          Doorbell: the master writes a code, the slave executes it and clears the word to 0.
+          0 = idle (never a command)
           1 = goto (single point)
           2 = line scan (X axis sweep)
           3 = raster scan (full XY)
-          4 = free run (continuous pattern)
-          5 = stop
+          4 = stop
+          5 = emergency stop
+          6 = circle (ring) scan with the parameters in 0x2611
+          (GalvoCommandWord in main/src/scanner/GalvoController.h)
         pdo: rpdo4
 
       - index: 0x2603
@@ -1368,6 +1371,23 @@ modules:
           Wire format: GalvoPointsHeader {u8 trigger_mode, u16 point_count}
           followed by point_count x ArbitraryScanPoint {u16 x, u16 y, u32 dwell_us}.
           Slave OD extension parses, loads the points and starts arbitrary scan.
+        sdo_only: true
+
+      - index: 0x2611
+        name: galvo_circle
+        type: I32
+        access: rw
+        sub_indices: 13
+        default: 0
+        description: |
+          Circle (ring TIRF) scan parameters, started by command word 6 (0x2602).
+          Centre and radii in 16-bit units (a 12-bit host value v is sent as v << 4).
+          sub 1 cx, 2 cy, 3 rx, 4 ry (half axes), 5 points per turn (8-1024),
+          6 period_us per turn (one 200 us host slot is taken out of it), 7 turns (0 = until stopped),
+          8 trigger_every (frame pin pulse every n turns, 0 = none), 9 phase in millidegrees,
+          10 rx2, 11 ry2 (radius on every other frame, 0 = none), 12 flags (bit0 line pin pulse
+          per turn, bit1 laser pin high while circling), 13 trig_width_us.
+          Sub-index names: GalvoCircleSub in main/src/scanner/GalvoController.h.
         sdo_only: true
 
   # ==========================================================================

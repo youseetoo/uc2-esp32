@@ -290,7 +290,7 @@ Galvo mirrors with raster/line scanning
 |-------|-----|------|------|--------|-----|-------------|
 | `0x2600` | 1..2 | `galvo_target_position` | I32 | rw | rpdo4 | Target X (sub1) and Y (sub2) galvo position in DAC counts |
 | `0x2601` | 1..2 | `galvo_actual_position` | I32 | ro | tpdo4 |  |
-| `0x2602` | 0 | `galvo_command_word` | U8 | rw | rpdo4 | 0 = idle 1 = goto (single point) 2 = line scan (X axis sweep) 3 = raster scan... |
+| `0x2602` | 0 | `galvo_command_word` | U8 | rw | rpdo4 | Doorbell: the master writes a code, the slave executes it and clears the word... |
 | `0x2603` | 0 | `galvo_status_word` | U8 | ro | tpdo4 |  |
 | `0x2604` | 0 | `galvo_scan_speed` | U32 | rw | SDO only |  |
 | `0x2605` | 0 | `galvo_n_steps_line` | U16 | rw | SDO only |  |
@@ -305,6 +305,7 @@ Galvo mirrors with raster/line scanning
 | `0x260E` | 0 | `galvo_y_step` | I32 | rw | SDO only |  |
 | `0x260F` | 0 | `galvo_camera_trigger_mode` | U8 | rw | SDO only | bits 0-6: enable_trigger (0=off, 1=on), bit 7: hw_pixel_clock |
 | `0x2610` | 0 | `galvo_points_data` | DOMAIN | wo | SDO only | Arbitrary scan point list via SDO domain (segmented) transfer. Wire format: G... |
+| `0x2611` | 1..13 | `galvo_circle` | I32 | rw | SDO only | Circle (ring TIRF) scan parameters, started by command word 6 (0x2602). Centr... |
 
 ### Pid — base `0x2700`
 

@@ -2623,6 +2623,22 @@ void CANopenModule::syncRpdoToModules_slave()
                     GalvoController::start();
                     break;
                 }
+                case GALVO_CMD_CIRCLE: { // Circle (ring) scan, parameters in 0x2611
+                    const CircleConfig circle =
+                        GalvoController::circleFromCan(OD_RAM.x2611_galvo_circle);
+                    const char* why = nullptr;
+                    log_i("Galvo circle command: centre (%u, %u) r (%u, %u) %u points %lu us/turn",
+                          circle.cx, circle.cy, circle.rx, circle.ry, circle.points,
+                          (unsigned long)circle.period_us);
+                    if (!GalvoController::setCircle(circle, GalvoCircleSub::CAN_BITS, &why)) {
+                        // Do NOT start(): that would re-arm the previous pattern
+                        log_e("Galvo circle rejected, not starting: %s", why ? why : "?");
+                        break;
+                    }
+                    GalvoController::setScanMode(SCAN_MODE_CIRCLE);
+                    GalvoController::start();
+                    break;
+                }
                 case GALVO_CMD_STOP: // Stop
                     log_i("Galvo stop command received");
                     GalvoController::stop();

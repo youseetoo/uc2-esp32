@@ -1175,6 +1175,38 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
             return resp;
         }
 
+        // Circle (ring TIRF) — the 13 parameters into GALVO_CIRCLE (0x2611, centre
+        // and radii in 16-bit units, see GalvoCircleSub), then the CIRCLE doorbell.
+        // The slave re-checks the circle against its DAC range and logs a reject.
+        cJSON* circle_obj = cJSON_GetObjectItem(doc, "circle");
+        if (circle_obj) {
+            cJSON* bitsItem = cJSON_GetObjectItem(doc, "bits");
+            const int bits = (bitsItem && cJSON_IsNumber(bitsItem)) ? bitsItem->valueint
+                                                                     : GalvoCodes::API_BITS;
+            CircleConfig circle;
+            const char* why = nullptr;
+            cJSON* resp = cJSON_CreateObject();
+            if (!GalvoController::parseCircleJson(circle_obj, bits, circle, &why)) {
+                cJSON_AddNumberToObject(resp, "return", 0);
+                cJSON_AddStringToObject(resp, "error", why ? why : "Invalid circle");
+                cJSON_AddNumberToObject(resp, "qid", qid);
+                return resp;
+            }
+            int32_t subs[GalvoCircleSub::COUNT];
+            GalvoController::circleToCan(circle, bits, subs);
+            for (uint8_t s = 1; s <= GalvoCircleSub::COUNT; ++s)
+                ok = CANopenModule::writeSDO_i32(nodeId, UC2_OD::GALVO_CIRCLE, s, subs[s - 1]) && ok;
+            ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_COMMAND_WORD, 0,
+                                            (uint8_t)GALVO_CMD_CIRCLE) && ok;
+            if (!ok) log_w("Galvo circle SDO write timed out: node 0x%02X (best-effort)", nodeId);
+            log_i("Galvo circle sent to node 0x%02X: r (%u, %u), %u points, %lu us/turn",
+                  nodeId, circle.rx, circle.ry, circle.points, (unsigned long)circle.period_us);
+            cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
+            cJSON_AddItemToObject(resp, "circle", GalvoController::circleToJson(circle, bits, bits));
+            cJSON_AddNumberToObject(resp, "qid", qid);
+            return resp;
+        }
+
         // Arbitrary point list — pack {header + points} and stream to the slave
         // via an SDO domain (segmented) write to GALVO_POINTS_DATA (0x2610). The
         // slave's OD extension reassembles it and starts an arbitrary-point scan.

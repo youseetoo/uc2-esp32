@@ -1005,7 +1005,7 @@ DefaultValue=0x26010120
 PDOMapping=0
 
 [ManufacturerObjects]
-SupportedObjects=132
+SupportedObjects=133
 1=0x2000
 2=0x2001
 3=0x2002
@@ -1126,18 +1126,19 @@ SupportedObjects=132
 118=0x260E
 119=0x260F
 120=0x2610
-121=0x2700
-122=0x2701
-123=0x2702
-124=0x2703
-125=0x2704
-126=0x2705
-127=0x2F00
-128=0x2F01
-129=0x2F02
-130=0x2F03
-131=0x2F04
-132=0x2F05
+121=0x2611
+122=0x2700
+123=0x2701
+124=0x2702
+125=0x2703
+126=0x2704
+127=0x2705
+128=0x2F00
+129=0x2F01
+130=0x2F02
+131=0x2F03
+132=0x2F04
+133=0x2F05
 
 [2000]
 ParameterName=motor_target_position
@@ -5054,6 +5055,138 @@ ObjectType=0x7
 ;StorageLocation=RAM
 DataType=0x000F
 AccessType=wo
+DefaultValue=0
+PDOMapping=0
+
+[2611]
+ParameterName=galvo_circle
+ObjectType=0x8
+;StorageLocation=RAM
+SubNumber=0xE
+
+[2611sub0]
+ParameterName=Number of entries
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0005
+AccessType=ro
+DefaultValue=0x0D
+PDOMapping=0
+
+[2611sub1]
+ParameterName=galvo_circle 1
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub2]
+ParameterName=galvo_circle 2
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub3]
+ParameterName=galvo_circle 3
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub4]
+ParameterName=galvo_circle 4
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub5]
+ParameterName=galvo_circle 5
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub6]
+ParameterName=galvo_circle 6
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub7]
+ParameterName=galvo_circle 7
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub8]
+ParameterName=galvo_circle 8
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub9]
+ParameterName=galvo_circle 9
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub10]
+ParameterName=galvo_circle 10
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub11]
+ParameterName=galvo_circle 11
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub12]
+ParameterName=galvo_circle 12
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2611sub13]
+ParameterName=galvo_circle 13
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0004
+AccessType=rw
 DefaultValue=0
 PDOMapping=0
 

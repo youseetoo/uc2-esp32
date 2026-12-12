@@ -44,10 +44,21 @@ static const char* TAG = "Scanner";
 
 // Pause between raster lines that lets lower-priority tasks on core 0 run
 // (serial replies, IDLE0, setup). Added to every line period.
-static constexpr uint64_t kHostSlotUs = 200;
+static constexpr uint64_t kHostSlotUs = SCANNER_HOST_SLOT_US;
 
 // Use printf for guaranteed output
 #define SCANNER_LOG(fmt, ...) printf("[%s] " fmt "\n", TAG, ##__VA_ARGS__)
+
+// High pulse of width_us on a GPIO (both output banks); pin < 0 = no pin
+static inline void pinPulse(int pin, uint32_t width_us)
+{
+    if (pin < 0) return;
+    if (pin < 32) GPIO.out_w1ts = (1U << pin);
+    else          GPIO.out1_w1ts.val = (1U << (pin - 32));
+    esp_rom_delay_us(width_us ? width_us : 1);
+    if (pin < 32) GPIO.out_w1tc = (1U << pin);
+    else          GPIO.out1_w1tc.val = (1U << (pin - 32));
+}
 
 HighSpeedScannerCore::HighSpeedScannerCore()
 {
@@ -73,6 +84,8 @@ HighSpeedScannerCore::~HighSpeedScannerCore()
     }
     delete[] line_x_;
     delete[] x_map_;
+    delete[] circle_cos_;
+    delete[] circle_sin_;
 }
 
 bool HighSpeedScannerCore::init(GalvoDAC* dac, int trigger_pin_pixel,
@@ -212,14 +225,71 @@ bool HighSpeedScannerCore::setArbitraryPoints(const ArbitraryScanPoint* points, 
     return true;
 }
 
+bool HighSpeedScannerCore::buildCircleTable(uint16_t n)
+{
+    // Full-size tables, allocated once: a running circle may still read the
+    // old entries while they are rewritten, so they are never freed or moved
+    if (!circle_cos_) circle_cos_ = new (std::nothrow) int16_t[SCANNER_MAX_CIRCLE_POINTS];
+    if (!circle_sin_) circle_sin_ = new (std::nothrow) int16_t[SCANNER_MAX_CIRCLE_POINTS];
+    if (!circle_cos_ || !circle_sin_) return false;
+    if (n == circle_table_n_) return true;
+    for (uint16_t k = 0; k < n; ++k) {
+        const float a = 6.28318531f * (float)k / (float)n;
+        circle_cos_[k] = (int16_t)lrintf(32767.0f * cosf(a));
+        circle_sin_[k] = (int16_t)lrintf(32767.0f * sinf(a));
+    }
+    circle_table_n_ = n;
+    return true;
+}
+
+bool HighSpeedScannerCore::setCircleConfig(const CircleConfig& cfg, const char** why)
+{
+    auto fail = [&](const char* msg) {
+        if (why) *why = msg;
+        SCANNER_LOG("Circle rejected: %s", msg);
+        return false;
+    };
+    if (cfg.points < SCANNER_MIN_CIRCLE_POINTS || cfg.points > SCANNER_MAX_CIRCLE_POINTS)
+        return fail("points must be 8..1024");
+    // One host slot per turn is taken out of the period (see executeCircleScan)
+    if (cfg.period_us <= kHostSlotUs ||
+        (cfg.period_us - kHostSlotUs) / cfg.points < SCANNER_MIN_CIRCLE_SAMPLE_US)
+        return fail("too fast: (period_us - 200) / points must be >= 10 us");
+    if ((cfg.period_us - kHostSlotUs) / cfg.points > 1000000)
+        return fail("too slow: more than 1 s per sample");
+    if (cfg.rx == 0 && cfg.ry == 0)
+        return fail("radius is 0");
+    auto fits = [](uint16_t c, uint16_t r) { return r <= c && (uint32_t)c + r <= GalvoCodes::MAX; };
+    if (!fits(cfg.cx, cfg.rx) || !fits(cfg.cy, cfg.ry))
+        return fail("circle leaves the DAC range");
+    if ((cfg.rx2 || cfg.ry2) && (!fits(cfg.cx, cfg.rx2) || !fits(cfg.cy, cfg.ry2)))
+        return fail("second circle leaves the DAC range");
+
+    // Under the mutex: a running circle leaves its loop at the next sample
+    // (config_changed_) and then waits here before it reads the new table
+    xSemaphoreTake(config_mutex_, portMAX_DELAY);
+    config_changed_ = true;
+    const bool ok = buildCircleTable(cfg.points);
+    if (ok) circle_cfg_ = cfg;
+    xSemaphoreGive(config_mutex_);
+    if (!ok) return fail("no memory for the circle table");
+
+    SCANNER_LOG("Circle set: centre (%u, %u), r (%u, %u), r2 (%u, %u), %u points, %lu us/turn, "
+                "turns %lu, frame pulse every %u turns",
+                cfg.cx, cfg.cy, cfg.rx, cfg.ry, cfg.rx2, cfg.ry2, cfg.points,
+                (unsigned long)cfg.period_us, (unsigned long)cfg.turns, cfg.trigger_every);
+    return true;
+}
+
 void HighSpeedScannerCore::setScanMode(ScanMode mode)
 {
     xSemaphoreTake(config_mutex_, portMAX_DELAY);
     scan_mode_ = mode;
     config_changed_ = true;
     xSemaphoreGive(config_mutex_);
-    
-    SCANNER_LOG("Scan mode set to %s", (mode == SCAN_MODE_RASTER) ? "RASTER" : "ARBITRARY");
+
+    SCANNER_LOG("Scan mode set to %s", (mode == SCAN_MODE_RASTER) ? "RASTER"
+                                       : (mode == SCAN_MODE_CIRCLE) ? "CIRCLE" : "ARBITRARY");
 }
 
 void HighSpeedScannerCore::setTriggerMode(TriggerMode mode)
@@ -705,6 +775,14 @@ void HighSpeedScannerCore::scannerTask()
         }
 
         // Route to appropriate scan implementation based on mode
+        if (current_mode == SCAN_MODE_CIRCLE) {
+            // Turns run back to back inside executeCircleScan: no per-turn
+            // vTaskDelay, which would hold the beam at one angle every turn
+            disableHwPixelClock();
+            executeCircleScan((void*)slot_timer);
+            taskYIELD();
+            continue;
+        }
         if (current_mode == SCAN_MODE_ARBITRARY) {
             // Points switch the pixel pin by GPIO: take it back from the RMT,
             // which still owns it after a raster with hw_pixel_clock
@@ -1025,4 +1103,101 @@ void HighSpeedScannerCore::executeArbitraryPointScan()
     if (trig_mode == TRIGGER_AUTO) {
         setTriggerState(false);
     }
+}
+
+void HighSpeedScannerCore::executeCircleScan(void* slot_timer_v)
+{
+    esp_timer_handle_t slot_timer = (esp_timer_handle_t)slot_timer_v;
+
+    xSemaphoreTake(config_mutex_, portMAX_DELAY);
+    const CircleConfig c = circle_cfg_;
+    const int16_t* cs = circle_cos_;
+    const int16_t* sn = circle_sin_;
+    const uint16_t table_n = circle_table_n_;
+    xSemaphoreGive(config_mutex_);
+
+    const uint16_t n = c.points;
+    if (!cs || !sn || n < SCANNER_MIN_CIRCLE_POINTS || table_n != n) {
+        SCANNER_LOG("Circle not configured, stopping");
+        running_ = false;
+        return;
+    }
+
+    // One host slot per turn (lets serial/CAN replies and IDLE0 run on core 0)
+    // is taken out of the turn, so a turn still lasts about period_us
+    const uint32_t slot_us = slot_timer ? (uint32_t)kHostSlotUs : 0;
+    const uint32_t sp = (c.period_us - slot_us) / n;          // sample period, us
+    const uint32_t width = (c.trig_width_us < sp / 2) ? c.trig_width_us : sp / 2;
+    int32_t k0 = (int32_t)(((int64_t)c.phase_mdeg * n) / 360000) % (int32_t)n;
+    if (k0 < 0) k0 += n;
+    const bool alternate = (c.trigger_every > 0) && (c.rx2 || c.ry2);
+
+    SCANNER_LOG("Circle start: %u points x %lu us, frame pulse every %u turns%s",
+                n, (unsigned long)sp, c.trigger_every, alternate ? ", alternating radius" : "");
+    if (c.laser_gate) setLaserGate(true);
+
+    uint32_t turn = 0;
+    bool second = false;
+    int64_t next_t = esp_timer_get_time();
+    while (running_ && !config_changed_) {
+        // Frame start: camera marker, and the radius switch for alternate frames
+        if (c.trigger_every && (turn % c.trigger_every) == 0) {
+            if (alternate && turn) second = !second;
+            pinPulse(trigger_pin_frame_, width);
+        }
+        if (c.line_trigger) pinPulse(trigger_pin_line_, width);
+        const int32_t rx = second ? c.rx2 : c.rx;
+        const int32_t ry = second ? c.ry2 : c.ry;
+
+        // The host slot holds the mirror for ~200 us; put it at a different
+        // angle every turn (golden-ratio steps) so the extra light spreads
+        // evenly around the ring instead of making one bright azimuth
+        const uint16_t slot_at = slot_timer
+            ? (uint16_t)(((uint64_t)(uint32_t)(turn * 2654435769u) * n) >> 32)
+            : 0xFFFF;
+
+        uint16_t k = (uint16_t)k0;
+        for (uint16_t i = 0; i < n && running_ && !config_changed_; ++i) {
+            next_t += sp;
+            int64_t now;
+            while ((now = esp_timer_get_time()) < next_t && !config_changed_) {
+                // Slow circles: sleep through long waits instead of spinning at
+                // high priority on core 0; the last millisecond is spun as usual
+                const int64_t left = next_t - now;
+                if (slot_timer && left > 2000) {
+                    esp_task_wdt_reset();
+                    if (esp_timer_start_once(slot_timer, (uint64_t)(left - 1000)) == ESP_OK) {
+                        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(left / 1000 + 10));
+                    }
+                }
+            }
+            if (now - next_t > (int64_t)sp) overruns_++;
+
+            // Q15 table, rounded: (r * cos + 0.5 LSB) >> 15
+            const int32_t x = (int32_t)c.cx + ((rx * cs[k] + 16384) >> 15);
+            const int32_t y = (int32_t)c.cy + ((ry * sn[k] + 16384) >> 15);
+            dac_->setXY(clampCode(x), clampCode(y));
+            dac_->ldacPulse();
+            if (++k == n) k = 0;
+
+            if ((i & 0x3F) == 0) esp_task_wdt_reset();
+            if (i == slot_at) {
+                esp_task_wdt_reset();
+                if (esp_timer_start_once(slot_timer, kHostSlotUs) == ESP_OK) {
+                    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(10));
+                }
+                next_t = esp_timer_get_time();   // no catch-up burst after the slot
+            }
+        }
+        if (!running_ || config_changed_) break;
+
+        frame_idx_ = ++turn;                     // status: turns done
+        line_idx_ = 0;
+        if (c.turns && turn >= c.turns) {
+            running_ = false;
+            SCANNER_LOG("Circle finished after %lu turns", (unsigned long)turn);
+        }
+    }
+
+    if (c.laser_gate) setLaserGate(false);
 }

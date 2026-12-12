@@ -196,6 +196,7 @@ constexpr uint16_t GALVO_X_STEP                             = 0x260D;
 constexpr uint16_t GALVO_Y_STEP                             = 0x260E;
 constexpr uint16_t GALVO_CAMERA_TRIGGER_MODE                = 0x260F;
 constexpr uint16_t GALVO_POINTS_DATA                        = 0x2610;
+constexpr uint16_t GALVO_CIRCLE                             = 0x2611;
 
 // ─── PID (base 0x2700) ───
 // Generic PID controller (e.g. for focus stabilization)

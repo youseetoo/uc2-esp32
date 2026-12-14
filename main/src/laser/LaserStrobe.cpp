@@ -36,6 +36,10 @@ namespace LaserStrobe
 
     static bool validId(int id) { return id >= 0 && id < LaserController::MAX_LASERS; }
 
+    // Dedicated strobe output (overdrive FET) of a channel, -1 when the
+    // channel strobes by pulsing its own PWM pin.
+    static int strobePin(int id) { return id == 0 ? pinConfig.LASER_0_STROBE : -1; }
+
     static void publishCount(int id, uint32_t n)
     {
 #ifdef CAN_CONTROLLER_CANOPEN
@@ -99,6 +103,7 @@ namespace LaserStrobe
             return false;
         }
         const int pin = LaserController::getLaserPin(laserId);
+        const int fet = strobePin(laserId);
         if (enable && pin <= 0)
         {
             *err = "this laser id has no pin on this board";
@@ -118,10 +123,17 @@ namespace LaserStrobe
         switch (change)
         {
         case StrobeTiming::Change::Enable:
-            // Take the pin from the PWM peripheral; PulseOut drives it as a
-            // plain GPIO and holds it inactive between flashes.
+            // Take the pin from the PWM peripheral. Without a FET, PulseOut
+            // drives it as a plain GPIO and holds it inactive between flashes.
+            // With a FET, it stays low (driver off: the FET must never add
+            // to the driver current) and PulseOut flashes the FET instead.
             ledcDetachPin(pin);
-            if (!s_pulse.begin(kTimerGroup, kTimerIndex, pin, true))
+            if (fet >= 0)
+            {
+                pinMode(pin, OUTPUT);
+                digitalWrite(pin, LOW);
+            }
+            if (!s_pulse.begin(kTimerGroup, kTimerIndex, fet >= 0 ? fet : pin, true))
             {
                 c.enabled = false;
                 restorePwm(laserId, pin);
@@ -134,8 +146,8 @@ namespace LaserStrobe
             if (!s_hookRegistered)
                 s_hookRegistered = SyncHook::addRxCallback(onSync, nullptr);
 #endif
-            log_i("Strobe on: laser %d, pin %d, delay %lu us, width %lu us", laserId, pin,
-                  (unsigned long)c.delayUs, (unsigned long)c.widthUs);
+            log_i("Strobe on: laser %d, pin %d%s, delay %lu us, width %lu us", laserId, s_pulse.pin(),
+                  fet >= 0 ? " (overdrive FET)" : "", (unsigned long)c.delayUs, (unsigned long)c.widthUs);
             break;
 
         case StrobeTiming::Change::Disable:

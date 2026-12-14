@@ -7,7 +7,9 @@
 // sweep task calls fireFrom() directly. While a channel strobes, its pin is
 // detached from the LEDC PWM peripheral and held inactive between flashes;
 // LaserController::setLaserVal() stores new PWM values but does not apply
-// them, and disabling the strobe restores the stored PWM value.
+// them, and disabling the strobe restores the stored PWM value. A channel
+// with a dedicated strobe output (pinConfig.LASER_0_STROBE, an overdrive FET)
+// flashes that pin instead and holds its PWM pin low (driver off) meanwhile.
 //
 // Only one channel can strobe at a time (one hardware timer). Limits come
 // from pinConfig (STROBE_MAX_WIDTH_US, STROBE_MAX_DELAY_US,

@@ -670,6 +670,7 @@ cJSON* DeviceRouter::handleLaserAct(cJSON* doc) {
 #ifdef LASER_CONTROLLER
     // Strobed sweep: {"task":"/laser_act","LASERid":4,"strobe":{"enable":1,"delayUs":1200,"widthUs":20}}
     // Routed like any laser command (LOCAL LaserStrobe / REMOTE SDO to the node).
+    // On a board with an overdrive FET (LASER_0_STROBE) the node flashes the FET.
     cJSON* strobeItem = cJSON_GetObjectItem(doc, "strobe");
     if (strobeItem && cJSON_IsObject(strobeItem)) {
         cJSON* idItem = cJSON_GetObjectItem(doc, "LASERid");
@@ -688,7 +689,15 @@ cJSON* DeviceRouter::handleLaserAct(cJSON* doc) {
         const bool enable = !en || (cJSON_IsNumber(en) ? en->valueint != 0 : cJSON_IsTrue(en));
         const int delayUs = (dl && cJSON_IsNumber(dl)) ? std::max(0, dl->valueint) : 0;
         const int widthUs = (wd && cJSON_IsNumber(wd)) ? std::max(1, wd->valueint) : 20;
-        StrobeRoute::Result r = StrobeRoute::configure(idItem->valueint, enable, (uint32_t)delayUs, (uint32_t)widthUs);
+        // Bench test: {"task":"/laser_act","LASERid":0,"strobe":{"test":10,"widthUs":10,"periodMs":100}}
+        // n flashes, then the strobe is off again; node-side width/duty limits apply.
+        cJSON* tst = cJSON_GetObjectItem(strobeItem, "test");
+        cJSON* pm  = cJSON_GetObjectItem(strobeItem, "periodMs");
+        StrobeRoute::Result r = (tst && cJSON_IsNumber(tst))
+            ? StrobeRoute::test(idItem->valueint, (uint32_t)std::max(1, tst->valueint),
+                                (wd && cJSON_IsNumber(wd)) ? (uint32_t)widthUs : 10u,
+                                (pm && cJSON_IsNumber(pm)) ? (uint32_t)std::max(0, pm->valueint) : 100u)
+            : StrobeRoute::configure(idItem->valueint, enable, (uint32_t)delayUs, (uint32_t)widthUs);
         cJSON_AddItemToObject(resp, "strobe", StrobeRoute::toJson(r));
         cJSON_AddNumberToObject(resp, "return", r.ok ? 1 : 0);
         if (r.error) cJSON_AddStringToObject(resp, "error", r.error);

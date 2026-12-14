@@ -128,6 +128,11 @@ bool PulseOut::fire(uint32_t delayUs, uint32_t widthUs)
     widthUs_ = widthUs;
     timer_pause(g, t);
     timer_set_counter_value(g, t, 0);
+    // A short pulse always runs inside the ISR (rising edge, busy wait,
+    // falling edge), so a preempted caller can never stretch it: an overdriven
+    // LED depends on that. Only long pulses may start in the caller.
+    if (delayUs < 2 && widthUs <= kBusyWaitMaxUs)
+        delayUs = 2;
     if (delayUs < 2)
     {
         // No meaningful delay: raise now, let the timer end the pulse.

@@ -4,7 +4,8 @@
 // gptimer). The rising edge comes from the timer ISR after `delayUs`; pulses
 // up to kBusyWaitMaxUs are ended inside the same ISR by a busy wait, so a
 // 20 µs flash is exact to about a microsecond. Longer pulses end on a second
-// alarm. A delay of 0 raises the pin in the caller's context.
+// alarm. Short pulses with a delay below 2 µs start 2 µs late so they stay
+// inside the ISR; a long pulse with no delay rises in the caller's context.
 //
 // Timer allocation (timer group 1 is otherwise unused in this firmware):
 //   group 1 / timer 0 : LaserStrobe flash

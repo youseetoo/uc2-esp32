@@ -26,6 +26,14 @@ namespace StrobeRoute
 
     Result configure(int laserId, bool enable, uint32_t delayUs, uint32_t widthUs);
     Result status(int laserId);
+
+    // Bench test: enable the strobe, fire `flashes` single flashes of widthUs
+    // periodMs apart (local trigger, or SYNC frames for a CAN node), switch it
+    // off again. The node clamps width and duty as for a sweep, so this cannot
+    // overdrive the LED. Refused while the strobe is already on (sweep).
+    // Blocks the caller for flashes * periodMs (capped at kTestMaxMs).
+    static const uint32_t kTestMaxMs = 10000;
+    Result test(int laserId, uint32_t flashes, uint32_t widthUs, uint32_t periodMs);
     bool isRemote(int laserId);
 
     // {"supported":1,"enabled":1,"remote":1,"node":30,"delayUs":..,"widthUs":..,"count":..}

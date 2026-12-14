@@ -45,9 +45,22 @@ struct UC2_canopen_slave_led : PinConfig
        D5  GPIO_NUM_6   – CAN RX
        D6  GPIO_NUM_43  – I2C SCL
        D7  GPIO_NUM_44  – fan tacho
-       D8  GPIO_NUM_7   – temperature-sensor_4  (NTC, ADC1_CH6)
+       D8  GPIO_NUM_7   – STROBE (rev. F; temperature-sensor_4 on older boards)
        D9  GPIO_NUM_8   – temperature-sensor_3  (NTC, ADC1_CH7)
        D10 GPIO_NUM_9   – temperature-sensor_2  (NTC, ADC1_CH8)
+
+     LED strobe / overdrive (rev. F): Q101 (AO3400A) pulls LED_K to GND and
+     bypasses the buck. Peak current is not regulated:
+     (12V - Vf) / (R103 + R105 + LED) = approx. 0.3...0.5 A (Vf bin).
+     LED: 120 mA DC max., IFP 240 mA (0.1 ms, 10 % duty): strobe 10...20 us,
+     duty <= 1 %. Firmware (LaserStrobe): DIM_WLED low (buck off), then a
+     hardware-timed STROBE pulse on D8. R105: 0R = max. light, fit 1R...4R7 to
+     lower the peak. C102 DNP, it slows the pulse edges. Breakout TP114-TP117:
+     Q101 drain, gate/STROBE, LED_K, GND. External trigger: set D8 to input first.
+     D8 has a 100k pull-down on the gate, so the FET is off at reset.
+     C304 (100 nF ADC filter, left over from temperature-sensor_4) is still on
+     the STROBE net in rev. F and must be removed: with it the gate edges take
+     ~6 us (rise) / ~15 us (fall) instead of well under 1 us.
 
      Rev. H adds heat-sink monitoring: four NCP15XH103F03RC 10k NTCs, each
      wired 3V3 -> NTC -> node -> 1k -> GND and buffered by an LM324, plus a
@@ -74,7 +87,7 @@ struct UC2_canopen_slave_led : PinConfig
     int8_t thermal_PIN_0 = GPIO_NUM_2; // D1  – temperature-sensor_1
     int8_t thermal_PIN_1 = GPIO_NUM_9; // D10 – temperature-sensor_2
     int8_t thermal_PIN_2 = GPIO_NUM_8; // D9  – temperature-sensor_3
-    int8_t thermal_PIN_3 = GPIO_NUM_7; // D8  – temperature-sensor_4
+    int8_t thermal_PIN_3 = disabled;   // D8 is STROBE on rev. F (was temperature-sensor_4)
     bool thermal_enabled_default = true;
 
     // ── NeoPixel ring stack ───────────────────────────────────────────────
@@ -137,6 +150,15 @@ struct UC2_canopen_slave_led : PinConfig
     //   highest resolution that keeps div_param >= 256 (-> integer >= 1).
     int LASER_PWM_FREQUENCY = 10000; // Hz
     int LASER_PWM_RESOLUTION = 11;   // bits (2048 steps)
+
+    // ── Strobe overdrive (rev. F) ─────────────────────────────────────────
+    // Every strobe of laser 0 (/laser_act "strobe", strobed sweep) flashes
+    // the FET on D8 instead of pulsing the buck's dim input. The limits are
+    // enforced on this node whatever the host sends. Keep the width at or
+    // below PulseOut::kBusyWaitMaxUs (60 us) so the pulse ends in the same ISR.
+    int8_t   LASER_0_STROBE           = GPIO_NUM_7; // D8 – Q101 gate
+    uint32_t STROBE_MAX_WIDTH_US      = 20;         // 0.3...0.5 A peak
+    uint16_t STROBE_MAX_DUTY_PERMILLE = 10;         // 1 %
 
     // ── CAN bus ───────────────────────────────────────────────────────────
     int8_t CAN_TX = GPIO_NUM_5; // D4

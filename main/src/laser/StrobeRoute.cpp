@@ -3,9 +3,11 @@
 #include "LaserStrobe.h"
 #include "Arduino.h"
 #include "../canopen/RoutingTable.h"
+#include "esp_timer.h"
 #ifdef CAN_CONTROLLER_CANOPEN
 #include "../canopen/CANopenModule.h"
 #include "../canopen/UC2_OD_Indices.h"
+#include "../canopen/SyncHook.h"
 #endif
 
 namespace StrobeRoute
@@ -162,6 +164,46 @@ namespace StrobeRoute
 #else
         res.error = "remote laser needs CANopen";
 #endif
+        return res;
+    }
+
+    Result test(int laserId, uint32_t flashes, uint32_t widthUs, uint32_t periodMs)
+    {
+        Result res = status(laserId);
+        if (!res.ok)
+            return res;
+        if (res.enabled)
+        {
+            res.ok = false;
+            res.error = "strobe is already on (sweep running?): switch it off first";
+            return res;
+        }
+        if (periodMs < 10)
+            periodMs = 10;
+        if (flashes < 1)
+            flashes = 1;
+        if (flashes > kTestMaxMs / periodMs)
+            flashes = kTestMaxMs / periodMs;
+
+        res = configure(laserId, true, 0, widthUs);
+        if (!res.ok)
+            return res;
+        for (uint32_t i = 0; i < flashes; i++)
+        {
+#ifdef CAN_CONTROLLER_CANOPEN
+            if (res.remote)
+                SyncHook::sendSync(); // the node flashes on SYNC reception
+            else
+#endif
+                LaserStrobe::fireFrom(esp_timer_get_time());
+            vTaskDelay(pdMS_TO_TICKS(periodMs));
+        }
+        const Result on = res;
+        res = configure(laserId, false, 0, 0);
+        // Report the width that was flashed; count = flashes the node produced
+        // (fewer than requested when its duty limit skipped some).
+        res.delayUs = on.delayUs;
+        res.widthUs = on.widthUs;
         return res;
     }
 

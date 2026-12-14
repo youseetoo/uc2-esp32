@@ -295,6 +295,10 @@ struct PinConfig
      uint32_t STROBE_MAX_DELAY_US = 100000;     // longest SYNC-to-flash delay
      uint16_t STROBE_MAX_DUTY_PERMILLE = 50;    // flash width / flash spacing, 5 %
      uint32_t STROBE_TRIGGER_US = 100;          // default camera trigger pulse width
+     // Dedicated strobe output for laser 0 (e.g. a MOSFET that overdrives the
+     // LED past its driver). When set, the strobe flashes this pin and holds
+     // LASER_0 (the driver's dim input) low; otherwise it pulses LASER_0 itself.
+     int8_t LASER_0_STROBE = disabled;
      int8_t DIGITAL_IN_1 = disabled;
      int8_t DIGITAL_IN_2 = disabled;
      int8_t DIGITAL_IN_3 = disabled;

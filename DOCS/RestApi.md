@@ -130,6 +130,22 @@ GET
 | ----------|----------------- | ---- |
 | LEDArrMode | int | //enum "array", "full",  "single", "off", "left", "right", "top", "bottom" |
 | led_array | Object[] | The rgb data foreach led, depending on the mode only one color item get set |
+| action | string | "fill", "off", "halves" (with "region"), "rings" / "circles" (with "radius"), "single" (with "ledIndex"); colour in "r", "g", "b" |
+
+Beside `"led"`, a command to the CAN master can name the LED board it is meant for:
+
+| Item      | Type              | Description |
+| ----------|----------------- | ---- |
+| node | int | CAN node id of the LED board, for example 31 for the light strip. Without it the command goes to the lamp (node 30) |
+| qid | int | any number, comes back in the reply |
+
+```json
+{"task":"/ledarr_act","qid":5,"node":31,"led":{"action":"fill","r":80,"g":80,"b":80}}
+```
+
+Reply: `{"return":1,"qid":5,"node":31}`. `return` is 1 when the board took the command and 0 when it
+did not answer. `node` is only in the reply when the command named one; firmware from before
+2026-12 does not know the key and switches the lamp instead.
 
 *SERIAL*
 

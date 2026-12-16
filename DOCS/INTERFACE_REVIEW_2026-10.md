@@ -42,7 +42,7 @@ Paths: `SP` = `main/src/serial/SerialProcess.cpp`, `DR` = `main/src/canopen/Devi
 - Five success vocabularies: `success` int (`serialize(int)`), `success` bool (galvo), `return` (sometimes the qid: LED local, TMC), `ok`, `status`, `ota_status`.
 - `serialize(int)` reports `"success":0` for a successful command sent without qid (`SP:555-573`).
 - Unknown task and router `nullptr` both give `{"qid":-1,"success":-1}` → request qid lost (`SP:861-865`).
-- No qid echo: `/laser_act`, `/ledarr_act`, most `*_get`, `/tmc_*`, `/state_act`, `/can_get`, `/can_act` (non-scan), `/route_*`, `/config_*`, `/modules_get`. This is the root cause of uc2rest #10.
+- No qid echo: `/laser_act`, ~~`/ledarr_act`~~ (fixed), most `*_get`, `/tmc_*`, `/state_act`, `/can_get`, `/can_act` (non-scan), `/route_*`, `/config_*`, `/modules_get`. This is the root cause of uc2rest #10.
 - `/qid_state` sends two frames.
 
 **Keys and types**

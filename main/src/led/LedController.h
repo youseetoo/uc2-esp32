@@ -127,6 +127,8 @@ namespace LedController
     uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b);
 
     // CANopen integration: called from OD sync / SDO callbacks
+    // Mode 8 of OD 0x2200: the pixels were set one by one (0x2210..0x2212), nothing to draw.
+    static constexpr uint8_t LED_MODE_CUSTOM = 8;
     void setMode(uint8_t mode, uint8_t brightness, uint32_t colour);
     void setPattern(uint8_t patternId, uint16_t speed);
     void setPixels(const uint8_t* data, uint16_t pixelCount);

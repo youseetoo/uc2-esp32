@@ -1319,6 +1319,10 @@ void CANopenModule::sdoDownloadAbort()
 
 // ============================================================================
 // LED pixel data — OD extension for SDO segmented/block transfer (slave side)
+//
+// The writes to 0x2210..0x2212 below draw at once, past the mode object. They set
+// the mode (0x2200) to "custom" so that a following "off" or "fill" counts as a
+// change in syncRpdoToModules_slave(), also with the values it had before.
 // ============================================================================
 #ifdef LED_CONTROLLER
 #define LED_PIXEL_BUF_MAX  (3 * 256)  // 256 pixels max (RGB)
@@ -1340,6 +1344,7 @@ static ODR_t onLedPixelWrite(OD_stream_t* stream, const void* buf,
     if (stream->dataOffset + count >= stream->dataLength) {
         uint16_t pixelCount = s_ledPixelBytesReceived / 3;
         LedController::setPixels(s_ledPixelBuffer, pixelCount);
+        OD_RAM.x2200_led_array_mode = LedController::LED_MODE_CUSTOM;
         s_ledPixelBytesReceived = 0;
     }
     return ODR_OK;
@@ -1368,6 +1373,7 @@ static ODR_t onLedSinglePixelWrite(OD_stream_t* stream, const void* buf,
         uint8_t g = s_ledSinglePixelBuf[3];
         uint8_t b = s_ledSinglePixelBuf[4];
         LedController::setSingle(index, r, g, b);
+        OD_RAM.x2200_led_array_mode = LedController::LED_MODE_CUSTOM;
         s_ledSinglePixelBytes = 0;
     }
     return ODR_OK;
@@ -1397,6 +1403,7 @@ static ODR_t onLedShapeWrite(OD_stream_t* stream, const void* buf,
         uint8_t b      = s_ledShapeBuf[4];
         if (shape == 1) LedController::drawCircle(radius, r, g, b);
         else            LedController::drawRings(radius, r, g, b);
+        OD_RAM.x2200_led_array_mode = LedController::LED_MODE_CUSTOM;
         s_ledShapeBytes = 0;
     }
     return ODR_OK;

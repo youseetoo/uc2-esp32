@@ -114,7 +114,9 @@ Not compiled at all (not listed in CMakeLists.txt): analogout/, image/, serial/S
 {"task":"/motor_act","motor":{"steppers":[{"stepperid":1,"isstop":1}]},"qid":6}
 {"task":"/home_act","home":{"steppers":[{"stepperid":1,"timeout":20000,"speed":20000,"direction":-1,"endstoppolarity":0}]},"qid":7}
 {"task":"/laser_act","LASERid":1,"LASERval":1000,"qid":8}
-{"task":"/ledarr_act","qid":17,"led":{"action":"status","status":"idle"}}
+{"task":"/ledarr_act","qid":17,"led":{"action":"status","status":"idle"}}      (LEDs of this board only)
+{"task":"/ledarr_act","qid":18,"led":{"action":"fill","r":80,"g":80,"b":80}}   (the lamp)
+{"task":"/ledarr_act","qid":19,"node":31,"led":{"action":"off"}}               (the LED board at node 31)
 {"task":"/galvo_act","stop":true,"qid":9}
 {"task":"/can_get"}
 {"task":"/can_act","scan":true}

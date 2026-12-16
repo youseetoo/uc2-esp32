@@ -80,6 +80,10 @@ jobs:
             display_name: "UC2 CAN Slave GPIO"
             board_id: "uc2-can-slave-gpio"
             chip_family: "ESP32-S3"
+          - env_name: UC2_canopen_slave_gpio_led_release
+            display_name: "UC2 CAN Slave GPIO with LED strip"
+            board_id: "uc2-can-slave-gpio-led"
+            chip_family: "ESP32-S3"
           - env_name: UC2_canopen_bridge_ps4_usbhost_release
             display_name: "UC2 CAN Bridge PS4 USB"
             board_id: "uc2-can-bridge-ps4-usbhost"

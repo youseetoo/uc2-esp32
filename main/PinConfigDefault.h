@@ -218,6 +218,9 @@ struct PinConfig
      int8_t LED_COUNT = disabled;
      // status led 
      bool IS_STATUS_LED = false;
+     // Ceiling of the strip's brightness (0..255). Commands of 0..255 are scaled to it, so the
+     // strip cannot draw more current than its supply and plug carry. 255 = no limit.
+     uint8_t LED_MAX_BRIGHTNESS = 255;
 
          // Ring definitions for LED indexing (total: 136 LEDs)
     const uint16_t RING_INNER_START = 0;      // Inner ring: 20 LEDs (indices 0-19)
@@ -531,6 +534,9 @@ struct PinConfig
      int8_t  CAN_SUBAXIS_LASER[4]  = {0, 1, 2, 3};      // 0-based sub-axis (OD sub = ch+1)
 
      uint8_t CAN_ID_LED_0 = 30;
+     // A second LED board (UC2_canopen_slave_gpio_led). The master has no route to it: commands
+     // reach it by naming the node, {"task":"/ledarr_act","node":31,"led":{...}}.
+     uint8_t CAN_ID_LED_1 = 31;
 
      uint8_t CAN_ID_GALVO_0 = 40;
 

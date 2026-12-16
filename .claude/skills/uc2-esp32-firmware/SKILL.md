@@ -88,8 +88,9 @@ Flag -> source -> endpoint table: references/modules.md.
   pin exists, else REMOTE to the default node; slave/standalone -> LOCAL or OFF. Inspect and override
   with `/route_get`, `/route_set` (`"persist":1` -> NVS `UC2routes`; `"reset":1`).
 - Node IDs (main/PinConfigDefault.h): master 1, motors A/X/Y/Z 10-13 (B-G 14-19), lasers 20-24,
-  LED 30, galvo 40, GPIO 60; PTZ bridge 61, M5Dial 62, DS4 bridge 5 (their PinConfig.h). The
-  `node_ids` in the registry YAML and UC2_CANopen_Parameters.md differ; the firmware does not use them.
+  LED 30, second LED board 31, galvo 40, GPIO 60; PTZ bridge 61, M5Dial 62, DS4 bridge 5 (their
+  PinConfig.h). The `node_ids` in the registry YAML and UC2_CANopen_Parameters.md differ; the
+  firmware does not use them.
 
 ## Rules that bite
 - qid echo: every reply to a command that carries `"qid"` must carry the same `"qid"` at top level,
@@ -137,7 +138,7 @@ Flag -> source -> endpoint table: references/modules.md.
   List envs: `grep -n '^\[env:' platformio.ini`; full table in references/build-flash-test.md.
 - Envs by board: CAN master (classic ESP32 on the HAT) `UC2_canopen_master[_release|_debug]`; UC2 v4
   board with CAN `UC2_canopen_standalone_v4_release|_debug`; XIAO slaves
-  `UC2_canopen_slave_{motor,accelmotor,laser,led,galvo,gpio}[_release|_debug]` and
+  `UC2_canopen_slave_{motor,accelmotor,laser,led,galvo,gpio,gpio_led}[_release|_debug]` and
   `UC2_canopen_slave_galvo_hr` (DAC8563 board); XIAO bridges `UC2_canopen_bridge_{ptz,ps4_usbhost}`;
   `m5stack_dial`; without CAN `UC2_2/3/4`, `UC2_WEMOS`, `seeed_xiao_esp32s3*`, `waveshare_esp32s3_*`.
   Each buildable env has a committed `sdkconfig.<env>` (ESP-IDF options such as the task watchdog).

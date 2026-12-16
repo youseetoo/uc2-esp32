@@ -155,7 +155,7 @@ namespace LedController
 			log_e("LedController: Ws2812Rmt::begin() failed — strip will stay dark");
 		}
 #endif
-		matrix->setBrightness(255);
+		matrix->setBrightness(pinConfig.LED_MAX_BRIGHTNESS);
 		matrix->clear();
 
 		log_i("LedController: about to show() — first RMT TX");
@@ -972,7 +972,10 @@ namespace LedController
 		// default when the master never wrote x2201_led_brightness via SDO)
 		// would permanently zero Adafruit_NeoPixel's global brightness scaler,
 		// making all subsequent ledShow() calls render black.
-		if (brightness > 0) matrix->setBrightness(brightness);
+		if (brightness > 0)
+			matrix->setBrightness(((uint16_t)brightness * pinConfig.LED_MAX_BRIGHTNESS + 254) / 255);
+
+		if (mode == LED_MODE_CUSTOM) return;
 
 		// Build a LedCommand and dispatch through execLedCommand so the same
 		// thermal protection / mode handling logic applies as for JSON input.

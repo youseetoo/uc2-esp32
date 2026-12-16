@@ -379,6 +379,10 @@ private:
     int16_t* circle_cos_ = nullptr;
     int16_t* circle_sin_ = nullptr;
     uint16_t circle_table_n_ = 0;
+    // Bumped by every accepted setCircleConfig. A running circle compares it with the
+    // value it started with: start() clears config_changed_ right after a new circle,
+    // so that flag alone can be missed while the loop sleeps (host slot, slow circles)
+    volatile uint32_t circle_gen_ = 0;
     bool buildCircleTable(uint16_t n);
     // Runs turns until stopped, reconfigured or the turn count is reached;
     // slot_timer is the scanner task's host-slot timer (esp_timer_handle_t)

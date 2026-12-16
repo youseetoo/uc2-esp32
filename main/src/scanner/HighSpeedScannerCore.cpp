@@ -270,7 +270,10 @@ bool HighSpeedScannerCore::setCircleConfig(const CircleConfig& cfg, const char**
     xSemaphoreTake(config_mutex_, portMAX_DELAY);
     config_changed_ = true;
     const bool ok = buildCircleTable(cfg.points);
-    if (ok) circle_cfg_ = cfg;
+    if (ok) {
+        circle_cfg_ = cfg;
+        circle_gen_ = circle_gen_ + 1;   // a running circle restarts even if start() clears the flag
+    }
     xSemaphoreGive(config_mutex_);
     if (!ok) return fail("no memory for the circle table");
 
@@ -1114,7 +1117,10 @@ void HighSpeedScannerCore::executeCircleScan(void* slot_timer_v)
     const int16_t* cs = circle_cos_;
     const int16_t* sn = circle_sin_;
     const uint16_t table_n = circle_table_n_;
+    const uint32_t gen = circle_gen_;
     xSemaphoreGive(config_mutex_);
+    // Leave for any reconfiguration: the flag, or a newer circle (see circle_gen_)
+    auto stale = [&]() -> bool { return config_changed_ || circle_gen_ != gen; };
 
     const uint16_t n = c.points;
     if (!cs || !sn || n < SCANNER_MIN_CIRCLE_POINTS || table_n != n) {
@@ -1139,7 +1145,7 @@ void HighSpeedScannerCore::executeCircleScan(void* slot_timer_v)
     uint32_t turn = 0;
     bool second = false;
     int64_t next_t = esp_timer_get_time();
-    while (running_ && !config_changed_) {
+    while (running_ && !stale()) {
         // Frame start: camera marker, and the radius switch for alternate frames
         if (c.trigger_every && (turn % c.trigger_every) == 0) {
             if (alternate && turn) second = !second;
@@ -1157,10 +1163,10 @@ void HighSpeedScannerCore::executeCircleScan(void* slot_timer_v)
             : 0xFFFF;
 
         uint16_t k = (uint16_t)k0;
-        for (uint16_t i = 0; i < n && running_ && !config_changed_; ++i) {
+        for (uint16_t i = 0; i < n && running_ && !stale(); ++i) {
             next_t += sp;
             int64_t now;
-            while ((now = esp_timer_get_time()) < next_t && !config_changed_) {
+            while ((now = esp_timer_get_time()) < next_t && !stale()) {
                 // Slow circles: sleep through long waits instead of spinning at
                 // high priority on core 0; the last millisecond is spun as usual
                 const int64_t left = next_t - now;
@@ -1189,7 +1195,7 @@ void HighSpeedScannerCore::executeCircleScan(void* slot_timer_v)
                 next_t = esp_timer_get_time();   // no catch-up burst after the slot
             }
         }
-        if (!running_ || config_changed_) break;
+        if (!running_ || stale()) break;
 
         frame_idx_ = ++turn;                     // status: turns done
         line_idx_ = 0;

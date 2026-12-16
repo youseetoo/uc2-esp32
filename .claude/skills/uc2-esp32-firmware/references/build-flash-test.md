@@ -33,6 +33,7 @@ connected board.
 | XIAO galvo slave, MCP4822 | `UC2_canopen_slave_galvo`, `_release`, `_debug` | 2 | node 40 |
 | XIAO galvo slave, DAC8563 board | `UC2_canopen_slave_galvo_hr` | 2 | galvo `_release` + `-DGALVO_DAC_DAC8563=1` |
 | XIAO GPIO / E-stop / collision | `UC2_canopen_slave_gpio`, `_release`, `_debug` | 2 | node 60 |
+| XIAO GPIO board with a NeoPixel strip | `UC2_canopen_slave_gpio_led`, `_release`, `_debug` | 2 | node 31; as the GPIO image, but GPIO 1 drives the strip (41 x WS2812B) instead of output 1. A board that ran another image keeps its stored node id and module switches: `{"task":"/config_reset"}` over USB after flashing |
 | XIAO PTZ keyboard bridge | `UC2_canopen_bridge_ptz`, `_release`, `_debug` | 2 | node 61, RS-485 Pelco-D/P |
 | XIAO DS4 USB-host bridge | `UC2_canopen_bridge_ps4_usbhost`, `_release`, `_debug` | 2 | node 5 |
 | M5Stack Dial (StampS3) | `m5stack_dial` | 2 | node 62, SDO originator |

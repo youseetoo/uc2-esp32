@@ -33,6 +33,7 @@ sync), main/src/canopen/DeviceRouter.cpp (master side of each command), lib/uc2_
 | 10, 11, 12, 13 | motor A, X, Y, Z (`CAN_ID_MOT_A..Z`); B-G = 14-19 | PinConfigDefault.h |
 | 20-24 | laser channels (`CAN_ID_LASER_0..4`); the master routes lasers 0-3 to node 0x14 (20) with sub-axes 0-3 | PinConfigDefault.h, UC2_canopen_master/PinConfig.h |
 | 30 | LED / illumination board (`CAN_ID_LED_0`), also laser channel 4 (`CAN_NODE_LASER_4`) | PinConfigDefault.h |
+| 31 | second LED board (`CAN_ID_LED_1`): the GPIO board with a NeoPixel strip on GPIO 1 (`UC2_canopen_slave_gpio_led`). The master has no route to it; LED commands name it, see below | PinConfigDefault.h |
 | 40 | galvo (`CAN_ID_GALVO_0`) | PinConfigDefault.h |
 | 60 | GPIO / E-stop / collision (`CAN_ID_GPIO_0`) | PinConfigDefault.h |
 | 61 | PTZ keyboard bridge | UC2_canopen_bridge_ptz/PinConfig.h |
@@ -51,6 +52,18 @@ sync), main/src/canopen/DeviceRouter.cpp (master side of each command), lib/uc2_
   UC2_CANopen_Parameters.md / `UC2_NODE` constants) uses another scheme (motor A 14, LED 20,
   galvo 30) and is not used by the firmware.
 
+### Several LED boards on one bus
+- `/ledarr_act` goes to the lamp (`ROUTE_LED`, node 30) unless it names another board:
+  `{"task":"/ledarr_act","qid":5,"node":31,"led":{"action":"fill","r":80,"g":80,"b":80}}`. Works with
+  any node that runs an LED image. Only the master forwards; a slave runs the command itself.
+- Reply `{"return":1,"qid":5,"node":31}`: `return` 1 = the node took every SDO write, 0 = no answer or
+  an action that does not exist over CAN (`"status"`). `node` comes back when the command named one.
+  A master from before 2026-12 ignores the key and switches the lamp, so a host must not send named
+  commands before it has seen `node` in a reply. A `/ledarr_act` without `"led"` is a harmless
+  question: it switches nothing and answers `return` 0 with the node.
+- `LED_MAX_BRIGHTNESS` (PinConfig, default 255) scales every command down to what the supply of the
+  strip carries: 255 in a command is the brightest the board allows.
+
 ## OD map (manufacturer area, `UC2_OD::` names in main/src/canopen/UC2_OD_Indices.h)
 | Range | Content |
 |---|---|
@@ -58,7 +71,7 @@ sync), main/src/canopen/DeviceRouter.cpp (master side of each command), lib/uc2_
 | 0x2010-0x2016 | homing (command 0x2010, status 0x2016) |
 | 0x2020-0x2026 | TMC settings; 0x2030-0x2032 hard limits (command, enabled, polarity); 0x2040-0x204B axis closed loop |
 | 0x2100-0x210A | laser PWM 0x2100, strobe 0x2107-0x210A |
-| 0x2200-0x2221 | LED: mode, brightness, colour, pixel data 0x2210 (DOMAIN), single pixel 0x2211, shape 0x2212, pattern 0x2220/0x2221 |
+| 0x2200-0x2221 | LED: mode (0 off, 1 fill, 2-5 left/right/top/bottom half, 8 pixels set through 0x2210-0x2212), brightness, colour, pixel data 0x2210 (DOMAIN), single pixel 0x2211, shape 0x2212, pattern 0x2220/0x2221 |
 | 0x2300-0x2354 | digital in 0x2300, digital out command 0x2301, analog 0x2310, collision 0x2330-0x2334, I2C bridge 0x2350-0x2354 |
 | 0x2500-0x250A | system: fw version 0x2500, image name 0x2501, uptime 0x2503, heap 0x2504, reboot 0x2507, build time 0x2508, MAC 0x2509, commanded node id 0x250A |
 | 0x2600-0x2610 | galvo, see galvo-scanner.md |

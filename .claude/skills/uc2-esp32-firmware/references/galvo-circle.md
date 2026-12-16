@@ -68,14 +68,20 @@ re-arm the previous pattern. The master cannot see that reject (same limitation 
   every slot.
 - Marker pulses happen at the turn start, before the first sample. The radius switches to rx2/ry2 at every frame start
   after the first.
+- A circle sent while one runs replaces it within one sample (the host UI re-sends the ring while a slider moves).
+  The loop watches `circle_gen_`, bumped by every accepted `setCircleConfig`, as well as `config_changed_`: `start()`
+  clears `config_changed_` right after the new circle, so that flag alone could be missed while the loop sleeps in a
+  host slot or a long sample.
 
 ## Host side
 
 - UC2-REST: `Galvo.set_circle(r=..., freq_hz=..., trigger_every=..., r2=...)`, `stop_circle()`, `aio.galvo_circle()`;
   it checks range and timing before sending (`tests/test_galvo_circle.py`).
 - ImSwitch: `GalvoScannerController/startGalvoCircle`, `stopGalvoCircle`, `getGalvoCircleState`. The manager applies the
-  axis scale (centre about 2048, radii x `scale_x`/`scale_y`) like for every other galvo output
-  (`_test/unit/test_galvo_circle.py`).
+  axis scale (centre about 2048, radii x `scale_x`/`scale_y`) like for every other galvo output and sends the circle
+  with `bits=16`, so fractions of a 12-bit count reach a 16-bit DAC board (`_test/unit/test_galvo_circle.py`).
+  The TIRF endpoints (`startTirfRing` by NA, radius or penetration depth, `setTirfSpot`, `stopTirf`, BFP calibration,
+  radius sweep; `model/tirf.py`) and the galvo app's TIRF tab sit on top of it (`_test/unit/test_galvo_tirf.py`).
 
 ## Checking it on a bench
 

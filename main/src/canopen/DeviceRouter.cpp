@@ -74,6 +74,7 @@
 
 static const char* TAG = "UC2_DR";
 
+static uint8_t extractRemoteNode(cJSON* doc);
 
 // ============================================================================
 // Route a task to the correct handler via the routing table
@@ -890,7 +891,24 @@ cJSON* DeviceRouter::handleHomeAct(cJSON* doc) {
 // Mirrors motor/laser pattern: register qid in QidRegistry on REMOTE path and
 // report done immediately (no LED status TPDO is mapped, so we cannot wait
 // for an ack — the SDO server updates the slave OD synchronously).
+//
+// More than one LED board can sit on the bus. "node" names the one that is meant;
+// without it the command goes where ROUTE_LED points (the lamp):
+//   {"task":"/ledarr_act","led":{"action":"fill","r":80,"g":80,"b":80}}
+//   {"task":"/ledarr_act","node":31,"led":{"action":"fill","r":80,"g":80,"b":80}}
 // ============================================================================
+#ifdef LED_CONTROLLER
+// "node" is in the reply when the command named one. Masters older than this ignore
+// the key and switch the lamp: a host recognises them by the missing "node".
+static cJSON* ledReply(int result, int qid, uint8_t node) {
+    cJSON* resp = cJSON_CreateObject();
+    cJSON_AddNumberToObject(resp, "return", result);
+    if (qid != 0) cJSON_AddNumberToObject(resp, "qid", qid);
+    if (node > 0) cJSON_AddNumberToObject(resp, "node", node);
+    return resp;
+}
+#endif
+
 cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
 #ifdef LED_CONTROLLER
     log_i("Handling led_act via DeviceRouter");
@@ -901,40 +919,39 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
     cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
     if (qidItem && cJSON_IsNumber(qidItem)) ledQid = qidItem->valueint;
 
+    // A named node goes past the routing table, on the master only. Any other board runs the
+    // command itself and replies with its own id.
+    const uint8_t namedNode     = extractRemoteNode(doc);
+    const bool    forwardToNode = namedNode > 0 && runtimeConfig.isMaster();
+    const uint8_t replyNode     = (namedNode == 0 || forwardToNode) ? namedNode : runtimeConfig.canNodeId;
 
-    if (!route || route->where == UC2::RouteEntry::OFF) {
+    if (!forwardToNode && (!route || route->where == UC2::RouteEntry::OFF)) {
         log_e("led 0 has no route");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        return resp;
+        return ledReply(0, ledQid, replyNode);
     }
 
-    if (route->where == UC2::RouteEntry::LOCAL) {
+    if (!forwardToNode && route->where == UC2::RouteEntry::LOCAL) {
         // LedController::act returns int; wrap into JSON response
         int result = LedController::act(doc);
         log_i("Routing led_act to LOCAL LED controller, result: %d", result);
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", result);
-        return resp;
+        return ledReply(result, ledQid, replyNode);
     }
-    else if (route->where == UC2::RouteEntry::REMOTE) { // REMOTE
+    else if (forwardToNode || route->where == UC2::RouteEntry::REMOTE) { // REMOTE
 #ifdef CAN_CONTROLLER_CANOPEN
-        log_i("Routing led_act to REMOTE node 0x%02X", route->nodeId);
+        const uint8_t nodeId = forwardToNode ? namedNode : route->nodeId;
+        log_i("Routing led_act to REMOTE node 0x%02X", nodeId);
         cJSON* led = cJSON_GetObjectItem(doc, "led");
         if (!led) {
             log_e("led_act missing 'led' object");
-            cJSON* resp = cJSON_CreateObject();
-            cJSON_AddNumberToObject(resp, "return", 0);
-            return resp;
+            return ledReply(0, ledQid, replyNode);
         }
 
-        if (pinConfig.HYBRID_LED_DUAL_OUTPUT){
+        if (pinConfig.HYBRID_LED_DUAL_OUTPUT && !forwardToNode){
             // also apply the settings to the led locally
             int result = LedController::act(doc);
             log_i("Routing led_act to LOCAL LED controller, result: %d", result);
         }
 
-        uint8_t nodeId = route->nodeId;
         bool ok = true;
         bool anySdoTimeout = false;
 
@@ -972,7 +989,8 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
                 else                                         ledMode = 2; // default: left
             } else if (strcasecmp(actStr, "single")  == 0 ||
                        strcasecmp(actStr, "circles") == 0 ||
-                       strcasecmp(actStr, "rings")   == 0) {
+                       strcasecmp(actStr, "rings")   == 0 ||
+                       strcasecmp(actStr, "status")  == 0) {
                 actionUnsupported = true;
             }
             // fill / uniform → mode 1
@@ -981,20 +999,24 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
         cJSON* jLedArrMode = cJSON_GetObjectItem(led, "LEDArrMode");
         if (jLedArrMode && cJSON_IsNumber(jLedArrMode)) ledMode = (uint8_t)jLedArrMode->valueint;
 
-        // Refuse actions we can't represent via the current OD, unless the
-        // caller supplied an explicit per-pixel led_array (handled below) or
-        // overrode LEDArrMode directly.
+        // Single pixels go out as "custom": the LEDArrMode that host libraries send along
+        // (0 = array in their own numbering) would switch the strip off first.
         cJSON* jArrEarly = cJSON_GetObjectItem(led, "led_array");
-        if (actionUnsupported && !(jArrEarly && cJSON_IsArray(jArrEarly)) && !jLedArrMode) {
+        const bool hasPixels = jArrEarly && cJSON_IsArray(jArrEarly);
+        if (hasPixels) ledMode = LedController::LED_MODE_CUSTOM;
+
+        // Refuse actions we can't represent via the current OD, unless the
+        // caller supplied an explicit per-pixel led_array (handled below).
+        // LEDArrMode does not count here: hosts send 2 with "single" (their own
+        // numbering again), which is the left half in the OD.
+        if (actionUnsupported && !hasPixels) {
             // "single" → write 5 bytes to LED_SINGLE_PIXEL (0x2211).
             if (jAction && strcasecmp(jAction->valuestring, "single") == 0) {
                 cJSON* jIdx = cJSON_GetObjectItem(led, "ledIndex");
                 if (!jIdx || !cJSON_IsNumber(jIdx)) {
                     log_e("led_act single: missing ledIndex");
                     if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-                    cJSON* resp = cJSON_CreateObject();
-                    cJSON_AddNumberToObject(resp, "return", 0);
-                    return resp;
+                    return ledReply(0, ledQid, replyNode);
                 }
                 uint16_t idx = (uint16_t)jIdx->valueint;
                 cJSON* sjr = cJSON_GetObjectItem(led, "r");
@@ -1011,9 +1033,7 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
                 bool sok = CANopenModule::writeSDO(nodeId, UC2_OD::LED_SINGLE_PIXEL, 0,
                                                    payload, sizeof(payload));
                 if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-                cJSON* resp = cJSON_CreateObject();
-                cJSON_AddNumberToObject(resp, "return", sok ? 1 : 0);
-                return resp;
+                return ledReply(sok ? 1 : 0, ledQid, replyNode);
             }
             // "circles" / "rings" → write 5 bytes to LED_SHAPE (0x2212).
             if (jAction && (strcasecmp(jAction->valuestring, "rings")   == 0 ||
@@ -1033,18 +1053,15 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
                 bool sok = CANopenModule::writeSDO(nodeId, UC2_OD::LED_SHAPE, 0,
                                                    payload, sizeof(payload));
                 if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-                cJSON* resp = cJSON_CreateObject();
-                cJSON_AddNumberToObject(resp, "return", sok ? 1 : 0);
-                return resp;
+                return ledReply(sok ? 1 : 0, ledQid, replyNode);
             }
-            // Any remaining unsupported action — refuse.
+            // Any remaining unsupported action — refuse. That includes "status": as a
+            // fill it would switch the light on in its last colour.
             log_w("led_act: action '%s' not supported via REMOTE SDO routing. "
                   "Send 'led_array' for arbitrary patterns.",
                   (jAction && jAction->valuestring) ? jAction->valuestring : "?");
             if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-            cJSON* resp = cJSON_CreateObject();
-            cJSON_AddNumberToObject(resp, "return", 0);
-            return resp;
+            return ledReply(0, ledQid, replyNode);
         }
 
         log_i("Setting LED array mode to %u", ledMode);
@@ -1127,15 +1144,10 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
             log_w("LED SDO write(s) timed out: node 0x%02X (best-effort delivered)", nodeId);
         }
         if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
-        return resp;
+        return ledReply(ok ? 1 : 0, ledQid, replyNode);
 #else
         ESP_LOGW(TAG, "LED remote routing requires CANopen");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        return resp;
+        return ledReply(0, ledQid, replyNode);
 #endif
     }
 #else

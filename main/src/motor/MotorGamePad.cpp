@@ -3,6 +3,7 @@
 #include "FocusMotor.h"
 #endif
 #include "MotorTypes.h"
+#include "JoystickAxis.h"
 #include "../canopen/DeviceRouter.h"
 #include <cstring>
 
@@ -11,10 +12,7 @@
 
 namespace MotorGamePad
 {
-constexpr int   kOffset         = 1025;      // joystick dead-zone
-constexpr float kAlpha          = 0.40f;     // linear range boundary
 constexpr float kMaxSpeed       = 5000.0f;   // base max speed
-constexpr float kOneOver32768f  = 1.0f / 32768.0f;
 
 // State variables for fine/coarse mode and button edge detection
 static bool isFineMode = false;
@@ -23,13 +21,16 @@ static unsigned long lastOptionsButtonTime = 0; // Track last button press time
 static bool optionsButtonWasPressed = false; // Track if button was recently pressed
 static const unsigned long BUTTON_DEBOUNCE_TIME = 300; // ms to wait between toggles
 
-// Joystick offset calibration on startup
-static bool isCalibrated = false;
-static int16_t joystickOffsets[4] = {0, 0, 0, 0}; // X, Y, Z, A
+// Each axis stays off after a (re)connection until its stick was at rest once
+static JoystickAxis::Gate axisGate[4];
+
+// A stop that did not reach a remote axis is sent again, up to this many times
+static const uint8_t STOP_RETRIES = 10;
+static uint8_t stopRetries[4] = {0, 0, 0, 0};
 
 // Auto-stop on inactivity
 static const unsigned long INACTIVITY_TIMEOUT = 10000; // ms of no change before stopping motor
-static int16_t lastAxisValues[4] = {0, 0, 0, 0}; // Track last values for each axis
+static int lastAxisValues[4] = {0, 0, 0, 0}; // Track last values for each axis
 static unsigned long lastAxisChangeTime[4] = {0, 0, 0, 0}; // Track last change time for each axis
 
 #ifndef MOTOR_CONTROLLER
@@ -88,8 +89,19 @@ static inline void ensureSpeedMultiplierDefaults()
 		cJSON_AddItemToObject(motor, "steppers", steppers);
 		cJSON_AddItemToObject(doc, "motor", motor);
 		cJSON* resp = DeviceRouter::handleMotorAct(doc);
+		// "sent":0 = the node did not take the stop. The axis runs on until
+		// somebody stops it, so stay in "running" and try again next time.
+		cJSON* reply = resp ? cJSON_GetArrayItem(cJSON_GetObjectItem(resp, "steppers"), 0) : nullptr;
+		cJSON* sent = reply ? cJSON_GetObjectItem(reply, "sent") : nullptr;
+		const bool lost = sent && sent->valueint == 0;
 		if (resp) cJSON_Delete(resp);
 		cJSON_Delete(doc);
+		if (lost && stopRetries[ax] < STOP_RETRIES)
+		{
+			stopRetries[ax]++;
+			return;
+		}
+		stopRetries[ax] = 0;
 		axisRunning[ax] = false;
 	}
 
@@ -112,23 +124,7 @@ static inline void ensureSpeedMultiplierDefaults()
 		axisRunning[ax] = true;
 	}
 
-	static float curve(int16_t raw)
-	{
-		const int16_t centred = raw - (raw >= 0 ? kOffset : -kOffset); // symmetric offset
-		const float x = static_cast<float>(centred) * kOneOver32768f;
-		const float absX = std::fabs(x);
-		const float signX = (x >= 0.f) ? 1.f : -1.f;
-
-		if (absX <= kAlpha)
-			return x; // linear part
-
-		const float diff = absX - kAlpha; // excess over α
-		const float scale = 1.f - kAlpha;
-		const float quad = (diff * diff) / (scale * scale); // 0…1
-		return signX * (kAlpha + quad * (1.f - kAlpha));	// α…1, C1-continuous
-	}
-
-	inline void handleAxis(int16_t value, int ax)
+	inline void handleAxis(int value, int ax)
 	{
 		if (ax == 0)
 		{
@@ -157,10 +153,14 @@ static inline void ensureSpeedMultiplierDefaults()
 			}
 		}
 		
-		// Apply offset calibration
-		value -= joystickOffsets[ax];
+		if (!axisGate[ax].pass(value))
+		{
+			// held since the pad connected: wait until it is let go once
+			if (axisRunning[ax])
+				stopAxis(ax);
+			return;
+		}
 
-		
 		// Check for inactivity - if value hasn't changed, check timeout
 		unsigned long currentTime = millis();
 		if (value == lastAxisValues[ax])
@@ -180,7 +180,7 @@ static inline void ensureSpeedMultiplierDefaults()
 		}
 		
 		// dead-zone ────────────────────────────────────────────────────────────
-		if (std::abs(value) <= kOffset)
+		if (JoystickAxis::atRest(value))
 		{
 			if (axisRunning[ax])
 			stopAxis(ax);
@@ -195,7 +195,7 @@ static inline void ensureSpeedMultiplierDefaults()
 			stopAxis(Stepper::Z);
 		}
 		// speed computation ───────────────────────────────────────────────────
-		float speed = curve(value) * kMaxSpeed;
+		float speed = JoystickAxis::curve(value) * kMaxSpeed;
 		
 		// per-axis scaling — runtime-configurable via /motor_act "speedmult"
 		// (MOTOR_CONTROLLER builds) or setJoystickSpeedMultiplier() (bridge
@@ -230,19 +230,6 @@ static inline void ensureSpeedMultiplierDefaults()
 	void xyza_changed_event(int x, int y, int z, int a)
 	{
 		//log_i("xyza_changed_event x:%d y:%i z:%i a:%i", x,y,z,a);
-
-		// Calibrate on first call - capture initial joystick position as offset
-		if (!isCalibrated and false)
-		{
-			joystickOffsets[Stepper::X] = x;
-			joystickOffsets[Stepper::Y] = y;
-			joystickOffsets[Stepper::Z] = z;
-			joystickOffsets[Stepper::A] = a;
-			isCalibrated = true;
-			
-			log_i("Joystick calibrated with offsets: X=%d, Y=%d, Z=%d, A=%d", x, y, z, a);
-			return; // Skip first iteration to avoid initial movement
-		}
 
 		// X-Direction
 		handleAxis(x, Stepper::X);
@@ -309,11 +296,11 @@ static inline void ensureSpeedMultiplierDefaults()
 		return isFineMode;
 	}
 
-	void resetCalibration()
+	void connected_event()
 	{
-		isCalibrated = false;
-		joystickOffsets[0] = joystickOffsets[1] = joystickOffsets[2] = joystickOffsets[3] = 0;
-		log_i("Joystick calibration reset - will recalibrate on next input");
+		for (auto &gate : axisGate)
+			gate.reset();
+		log_i("Gamepad connected - each axis starts once its stick was released");
 	}
 
 	void setJoystickInverted(int ax, bool inverted)

@@ -21,6 +21,7 @@ namespace BtController
     void (*triangle_changed_event)(int pressed);
     void (*square_changed_event)(int pressed);
     void (*dpad_changed_event)(Dpad::Direction pressed);
+    void (*connected_event)();
     void (*xyza_changed_event)(int x, int y,int z, int a);
     void (*analogcontroller_event)(int left, int right, bool r1, bool r2, bool l1, bool l2);
     
@@ -81,6 +82,11 @@ namespace BtController
     void setDpadChangedEvent(void (*dpad_changed_event1)(Dpad::Direction pressed))
     {
         dpad_changed_event = dpad_changed_event1;
+    }
+
+    void setConnectedEvent(void (*connected_event1)())
+    {
+        connected_event = connected_event1;
     }
 
     void setXYZAChangedEvent(void (*xyza_changed_event1)(int x, int y, int z, int a))
@@ -229,8 +235,15 @@ namespace BtController
 
     void loop()
     {
-        //log_i("hid connected:%i", hidIsConnected);
-        if (hidIsConnected and (millis()-updateRateMS)>lastUpdate)
+        // Ready = connected and a first report is in; until then gamePadData
+        // holds zeros that no stick ever reported.
+        static bool wasReady = false;
+        const bool ready = hidIsConnected and hidReportSeen;
+        if (ready and !wasReady and connected_event != nullptr)
+            connected_event();
+        wasReady = ready;
+
+        if (ready and (millis()-updateRateMS)>lastUpdate)
         {
             // Check each button for state change and call event handler
             // Only trigger event when state actually changes
@@ -305,7 +318,8 @@ namespace BtController
         }
         if (millis() - lastUpdate > updateRateMS and !hidIsConnected){
             // ensure all values are zero and we stop motors
-            xyza_changed_event(0, 0, 0, 0);
+            if (xyza_changed_event != nullptr)
+                xyza_changed_event(0, 0, 0, 0);
         }
 
     }

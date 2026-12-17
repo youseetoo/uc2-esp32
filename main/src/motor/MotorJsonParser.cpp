@@ -495,14 +495,11 @@ namespace MotorJsonParser
 		serial API is consistent regardless of which node applies the scaling.
 		{"task": "/motor_act", "speedmult": {"steppers": [{"stepperid": 1, "multiplier": 75}]}}
 		*/
-		log_i("Parsing joystick speed multiplier");
-		log_i("JSON: %s", cJSON_PrintUnformatted(doc));
+		// Runs on every /motor_act, i.e. on every joystick tick: no logging or
+		// printing of the document here (the printed copy was never freed).
 		cJSON *speedMultObj = cJSON_GetObjectItemCaseSensitive(doc, "speedmult");
 		if (!speedMultObj)
-		{
-			log_w("No 'speedmult' object found in JSON, skipping joystick speed multiplier parsing");
 			return;
-		}
 		cJSON *stprs = cJSON_GetObjectItemCaseSensitive(speedMultObj, key_steppers);
 		if (!stprs)
 		{

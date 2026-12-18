@@ -222,6 +222,18 @@ struct PinConfig
      // strip cannot draw more current than its supply and plug carry. 255 = no limit.
      uint8_t LED_MAX_BRIGHTNESS = 255;
 
+     // HUB75 LED panel display (LEDPANEL_CONTROLLER, Adafruit Protomatter): pins, panel current at
+     // full white (brightness 255) and the limit each frame is held to (what the 5 V supply gives).
+     int8_t   LEDPANEL_RGB[6]  = {-1, -1, -1, -1, -1, -1}; // R1 G1 B1 R2 G2 B2
+     int8_t   LEDPANEL_ADDR[5] = {-1, -1, -1, -1, -1};     // A B C D E
+     uint8_t  LEDPANEL_ADDR_COUNT = 4;                      // 4 for 32 rows (1/16 scan)
+     int8_t   LEDPANEL_CLK = -1;
+     int8_t   LEDPANEL_LAT = -1;
+     int8_t   LEDPANEL_OE  = -1;
+     uint8_t  LEDPANEL_BIT_DEPTH = 5;                       // bit planes per colour (1..6)
+     uint32_t LEDPANEL_FULL_WHITE_MA = 4000;
+     uint32_t LEDPANEL_MAX_MA = 3000;
+
          // Ring definitions for LED indexing (total: 136 LEDs)
     const uint16_t RING_INNER_START = 0;      // Inner ring: 20 LEDs (indices 0-19)
     const uint16_t RING_INNER_COUNT = 20;
@@ -539,6 +551,10 @@ struct PinConfig
      uint8_t CAN_ID_LED_1 = 31;
 
      uint8_t CAN_ID_GALVO_0 = 40;
+
+     // ── LED panel display (UC2_canopen_slave_ledpanel). No route: commands name the node,
+     // {"task":"/display_act","node":32,"display":{...}} (DOCS/LED_PANEL_DISPLAY.md).
+     uint8_t CAN_ID_DISPLAY_0 = 32;
 
      // ── GPIO / sensor I/O slave (E-stop, collision-threshold, remote GPIOs) ──
      uint8_t CAN_ID_GPIO_0 = 60;

@@ -121,6 +121,11 @@ with 0x08000022 ("present device state"); the master tries twice more, 30 ms apa
 answers with an error. A text over 1000 bytes is refused with 0x06070012, a node without the
 object with 0x06020000, a node that does not answer gives 0x05040000.
 
+Before the write the master reads 0x2A01. A node that never announced itself on the bus, or
+did not answer the last request, fails at once with "display node not on the bus" (after one
+100 ms read), so an unplugged panel does not hold the master's serial task for the 2 s SDO
+timeout of every command. The node counts as present again after its next boot-up message.
+
 ## Current limit
 
 The panel follows the light it is asked for: at brightness 255 a full-white frame would draw

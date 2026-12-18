@@ -2284,6 +2284,16 @@ cJSON* DeviceRouter::handleDisplayAct(cJSON* doc) {
         cJSON_AddNumberToObject(resp, "length", (double)len);
         return resp;
     }
+    // Probe with the state word first: readSDO fails at once for a node that never announced
+    // itself, and after one unanswered read (100 ms) marks it absent until it boots again. The
+    // domain write has no such gate and would hold the serial task for its 2 s timeout.
+    uint8_t probe[4];
+    size_t probeLen = 0;
+    if (!CANopenModule::readSDO(node, UC2_OD::DISPLAY_STATE, 0, probe, sizeof(probe), &probeLen)) {
+        cJSON_free(txt);
+        cJSON_AddStringToObject(resp, "error", "display node not on the bus (no answer to 0x2A01)");
+        return resp;
+    }
     // The node takes up to four texts at once and empties its queue every
     // frame (20 ms): only "queue full" is worth another try.
     uint32_t abort = 0;

@@ -34,6 +34,7 @@ connected board.
 | XIAO galvo slave, DAC8563 board | `UC2_canopen_slave_galvo_hr` | 2 | galvo `_release` + `-DGALVO_DAC_DAC8563=1` |
 | XIAO GPIO / E-stop / collision | `UC2_canopen_slave_gpio`, `_release`, `_debug` | 2 | node 60 |
 | XIAO GPIO board with a NeoPixel strip | `UC2_canopen_slave_gpio_led`, `_release`, `_debug` | 2 | node 31; as the GPIO image, but GPIO 1 drives the strip (41 x WS2812B) instead of output 1. A board that ran another image keeps its stored node id and module switches: `{"task":"/config_reset"}` over USB after flashing |
+| Adafruit Matrix Portal S3 + HUB75 LED panel (64 x 32) | `UC2_canopen_slave_ledpanel`, `_release`, `_debug` | 2 | node 32, the LED panel display (DOCS/LED_PANEL_DISPLAY.md); CAN transceiver on A3 (TX, GPIO10) / A4 (RX, GPIO11); flashes over the S3's USB-Serial/JTAG like a XIAO (the UF2 bootloader is not used). After a board ran another image: `{"task":"/config_reset"}` |
 | XIAO PTZ keyboard bridge | `UC2_canopen_bridge_ptz`, `_release`, `_debug` | 2 | node 61, RS-485 Pelco-D/P |
 | XIAO DS4 USB-host bridge | `UC2_canopen_bridge_ps4_usbhost`, `_release`, `_debug` | 2 | node 5 |
 | M5Stack Dial (StampS3) | `m5stack_dial` | 2 | node 62, SDO originator |

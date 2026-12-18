@@ -28,6 +28,7 @@ chain in `SerialProcess::jsonProcessor()` (serial).
 | `TMP102_CONTROLLER`, `FAN_CONTROLLER` | tmp102/Tmp102Controller, fan/FanController | `/temp_get`, `/temp_act`, `/fan_act`, `/fan_get` | serial |
 | `THERMAL_CONTROLLER` | thermal/ThermalController | `/temp_get`, `/temp_act` (LED slave) | serial |
 | `DISPLAY_CONTROLLER` | display/DisplayController | `/display_act`, `/display_get` | serial |
+| `LEDPANEL_CONTROLLER` | ledpanel/LedPanel (logic in PanelLogic.h, host-tested) | `/display_act`, `/display_get` with the panel keys (DOCS/LED_PANEL_DISPLAY.md); not together with `DISPLAY_CONTROLLER` (`#error`) | serial; a master forwards both with `"node"` (router, OD 0x2A00/0x2A01) |
 | `USE_TCA9535`, `I2C_MASTER`, `I2C_SLAVE_DIAL` | i2c/tca_controller, i2c_master, i2c_slave_dial | - | - |
 | `ANALOG_IN_CONTROLLER`, `ANALOG_JOYSTICK`, `PID_CONTROLLER`, `SCANNER_CONTROLLER` | analogin/, pid/, scanner/ScannerController | | no env sets these |
 

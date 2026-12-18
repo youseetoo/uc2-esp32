@@ -58,6 +58,15 @@ public:
     static cJSON* handleI2cAct(cJSON* doc);
     static cJSON* handleI2cGet(cJSON* doc);
 
+    // LED panel display node (DOCS/LED_PANEL_DISPLAY.md). On a CAN master a
+    // /display_act or /display_get with "node" goes to that node (OD 0x2A00 /
+    // 0x2A01); without "node" they return nullptr and the local display
+    // (the master's OLED, or the panel on the panel node) answers.
+    //   {"task":"/display_act","node":32,"display":{"mode":"status","status":"Scanning"},"qid":N}
+    //   {"task":"/display_get","node":32,"qid":N}
+    static cJSON* handleDisplayAct(cJSON* doc);
+    static cJSON* handleDisplayGet(cJSON* doc);
+
     // State act — currently only routes "restart" to a remote node when
     // "nodeId" is provided in the JSON; other state ops are handled locally.
     static cJSON* handleStateAct(cJSON* doc);

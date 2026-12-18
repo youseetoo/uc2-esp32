@@ -47,7 +47,8 @@ device:
 # 0x2700–0x27FF  PID / control loops
 # 0x2800–0x28FF  SLM / spatial light modulator (future)
 # 0x2900–0x29FF  Custom sensors (DS18B20, BME280, etc.)
-# 0x2A00–0x2EFF  Reserved for future modules
+# 0x2A00–0x2A0F  LED panel display
+# 0x2A10–0x2EFF  Reserved for future modules
 # 0x2F00–0x2FFF  Firmware update / OTA
 #
 # CiA 401 standard I/O area (0x6000–0x6FFF) is RESERVED — we don't use it
@@ -1446,6 +1447,45 @@ modules:
         access: rw
         sub_indices: 0
         default: 0
+        sdo_only: true
+
+  # ==========================================================================
+  # LED PANEL DISPLAY — 0x2A00-0x2A0F
+  # ==========================================================================
+  display:
+    base_index: 0x2A00
+    description: |
+      HUB75 LED panel display node (UC2_canopen_slave_ledpanel, node 32). The
+      master forwards {"task":"/display_act","node":32,"display":{...}} by
+      writing the display object as JSON text to 0x2A00; the node applies it in
+      its main loop. /display_get with a node reads the state word 0x2A01.
+      Protocol: DOCS/LED_PANEL_DISPLAY.md.
+    json_endpoint: "/display_act, /display_get"
+    cpp_class: "LedPanel"
+    entries:
+
+      - index: 0x2A00
+        name: display_json
+        type: DOMAIN
+        access: wo
+        sub_indices: 0
+        description: |
+          The display object as JSON text, at most 1000 bytes. Aborts with
+          0x06070012 when longer and 0x08000022 while the node's queue of four
+          texts is full.
+        sdo_only: true
+
+      - index: 0x2A01
+        name: display_state
+        type: U32
+        access: ro
+        sub_indices: 0
+        default: 0
+        description: |
+          State word: bits 0-7 mode (0 off, 1 advert, 2 status, 3 workflow,
+          4 test), 8-15 brightness, 16 panel running, 17 current limit active,
+          18 idle fallback to the advert, 19 last JSON rejected, 24-31 accepted
+          updates modulo 256.
         sdo_only: true
 
   # ==========================================================================

@@ -175,6 +175,10 @@ class OD:
     PID_KD = 0x2704
     PID_ENABLE = 0x2705
 
+    # DISPLAY — HUB75 LED panel display node (UC2_canopen_slave_ledpanel, node 32). The master forwards {"task":"/display_act","node":32,"display":{...}} by writing the display object as JSON text to 0x2A00; the node applies it in its main loop. /display_get with a node reads the state word 0x2A01. Protocol: DOCS/LED_PANEL_DISPLAY.md.
+    DISPLAY_JSON = 0x2A00
+    DISPLAY_STATE = 0x2A01
+
     # OTA — Firmware update via SDO block transfer
     OTA_FIRMWARE_DATA = 0x2F00
     OTA_FIRMWARE_SIZE = 0x2F01
@@ -327,6 +331,8 @@ OD_NAMES = {
     0x2703: 'pid_ki',
     0x2704: 'pid_kd',
     0x2705: 'pid_enable',
+    0x2A00: 'display_json',
+    0x2A01: 'display_state',
     0x2F00: 'ota_firmware_data',
     0x2F01: 'ota_firmware_size',
     0x2F02: 'ota_firmware_crc32',

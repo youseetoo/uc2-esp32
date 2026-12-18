@@ -322,6 +322,24 @@ Generic PID controller (e.g. for focus stabilization)
 | `0x2704` | 0 | `pid_kd` | U32 | rw | SDO only |  |
 | `0x2705` | 0 | `pid_enable` | U8 | rw | SDO only |  |
 
+### Display — base `0x2A00`
+
+HUB75 LED panel display node (UC2_canopen_slave_ledpanel, node 32). The
+master forwards {"task":"/display_act","node":32,"display":{...}} by
+writing the display object as JSON text to 0x2A00; the node applies it in
+its main loop. /display_get with a node reads the state word 0x2A01.
+Protocol: DOCS/LED_PANEL_DISPLAY.md.
+
+
+*Maps to JSON endpoint(s):* `/display_act, /display_get`
+
+*C++ class:* `LedPanel`
+
+| Index | Sub | Name | Type | Access | PDO | Description |
+|-------|-----|------|------|--------|-----|-------------|
+| `0x2A00` | 0 | `display_json` | DOMAIN | wo | SDO only | The display object as JSON text, at most 1000 bytes. Aborts with 0x06070012 w... |
+| `0x2A01` | 0 | `display_state` | U32 | ro | SDO only | State word: bits 0-7 mode (0 off, 1 advert, 2 status, 3 workflow, 4 test), 8-... |
+
 ### Ota — base `0x2F00`
 
 Firmware update via SDO block transfer

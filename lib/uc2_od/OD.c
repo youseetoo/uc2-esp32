@@ -337,6 +337,9 @@ typedef struct {
     OD_obj_var_t    o_2508_build_timestamp;
     OD_obj_var_t    o_2509_mac_address;
     OD_obj_var_t    o_250A_commanded_node_id;
+    /* UC2 LED panel display (0x2A00-0x2A01) */
+    OD_obj_var_t    o_2A00_display_json;
+    OD_obj_var_t    o_2A01_display_state;
     /* UC2 OTA (0x2F00-0x2F05) */
     OD_obj_var_t    o_2F00_ota_firmware_data;
     OD_obj_var_t    o_2F01_ota_firmware_size;
@@ -944,6 +947,21 @@ static CO_PROGMEM ODObjs_t ODObjs = {
         .dataLength = 1
     },
     /* -----------------------------------------------------------------------
+     * UC2 LED panel display (0x2A00-0x2A01), node 32. The master writes the display
+     * object as JSON text to 0x2A00 (DOMAIN, at most 1000 bytes; the panel node's
+     * OD extension queues it) and reads the state word 0x2A01.
+     * ----------------------------------------------------------------------- */
+    .o_2A00_display_json = {
+        .dataOrig = NULL,
+        .attribute = ODA_SDO_W,
+        .dataLength = 0
+    },
+    .o_2A01_display_state = {
+        .dataOrig = &OD_RAM.x2A01_display_state,
+        .attribute = ODA_SDO_R | ODA_MB,
+        .dataLength = 4
+    },
+    /* -----------------------------------------------------------------------
      * UC2 OTA (0x2F00-0x2F05)
      * 0x2F00 is a DOMAIN — no RAM backing; OD extension callback streams to flash
      * ----------------------------------------------------------------------- */
@@ -1138,6 +1156,9 @@ static OD_ATTR_OD OD_entry_t ODList[] = {
     {0x260F, 0x01, ODT_VAR, &ODObjs.o_260F_galvo_camera_trigger_mode,  NULL},
     {0x2610, 0x01, ODT_VAR, &ODObjs.o_2610_galvo_points_data,          NULL},
     {0x2611, 0x0E, ODT_ARR, &ODObjs.o_2611_galvo_circle,               NULL},
+    /* UC2 LED panel display */
+    {0x2A00, 0x01, ODT_VAR, &ODObjs.o_2A00_display_json,                NULL},
+    {0x2A01, 0x01, ODT_VAR, &ODObjs.o_2A01_display_state,               NULL},
     /* UC2 OTA */
     {0x2F00, 0x01, ODT_VAR, &ODObjs.o_2F00_ota_firmware_data,           NULL},
     {0x2F01, 0x01, ODT_VAR, &ODObjs.o_2F01_ota_firmware_size,           NULL},

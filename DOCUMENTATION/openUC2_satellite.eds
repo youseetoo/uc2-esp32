@@ -1005,7 +1005,7 @@ DefaultValue=0x26010120
 PDOMapping=0
 
 [ManufacturerObjects]
-SupportedObjects=133
+SupportedObjects=135
 1=0x2000
 2=0x2001
 3=0x2002
@@ -1133,12 +1133,14 @@ SupportedObjects=133
 125=0x2703
 126=0x2704
 127=0x2705
-128=0x2F00
-129=0x2F01
-130=0x2F02
-131=0x2F03
-132=0x2F04
-133=0x2F05
+128=0x2A00
+129=0x2A01
+130=0x2F00
+131=0x2F01
+132=0x2F02
+133=0x2F03
+134=0x2F04
+135=0x2F05
 
 [2000]
 ParameterName=motor_target_position
@@ -5241,6 +5243,24 @@ ObjectType=0x7
 ;StorageLocation=RAM
 DataType=0x0005
 AccessType=rw
+DefaultValue=0
+PDOMapping=0
+
+[2A00]
+ParameterName=display_json
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x000F
+AccessType=wo
+DefaultValue=0
+PDOMapping=0
+
+[2A01]
+ParameterName=display_state
+ObjectType=0x7
+;StorageLocation=RAM
+DataType=0x0007
+AccessType=ro
 DefaultValue=0
 PDOMapping=0
 

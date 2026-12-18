@@ -208,6 +208,16 @@ constexpr uint16_t PID_KI                                   = 0x2703;
 constexpr uint16_t PID_KD                                   = 0x2704;
 constexpr uint16_t PID_ENABLE                               = 0x2705;
 
+// ─── DISPLAY (base 0x2A00) ───
+// HUB75 LED panel display node (UC2_canopen_slave_ledpanel, node 32). The
+// master forwards {"task":"/display_act","node":32,"display":{...}} by
+// writing the display object as JSON text to 0x2A00; the node applies it in
+// its main loop. /display_get with a node reads the state word 0x2A01.
+// Protocol: DOCS/LED_PANEL_DISPLAY.md.
+
+constexpr uint16_t DISPLAY_JSON                             = 0x2A00;
+constexpr uint16_t DISPLAY_STATE                            = 0x2A01;
+
 // ─── OTA (base 0x2F00) ───
 // Firmware update via SDO block transfer
 

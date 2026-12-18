@@ -142,9 +142,12 @@ limit to what the 5 V supply can give.
 
 ## Host side
 
-- UC2-REST: `esp.display` with `node=32` (same method names as the OLED, plus the panel keys).
-- ImSwitch: the display controller sends the running experiment, job and lab-automation step;
-  the setup's display block names the node.
+- UC2-REST: `ESP32.display.panel(node=32)` returns a `LedPanel` (`uc2rest/ledpanel.py`):
+  `show_status`, `show_workflow`, `set_step`, `show_advert`, `set_mode`, `set_brightness`,
+  `get_state`, `is_present`, and `send` for any object of the table above.
+- ImSwitch: `LedPanelController` sends the running experiment, Aufgaben job and SiLA command,
+  and the advert while nothing runs; the setup block `ledPanel` names the node, and
+  System > LED panel in the web app shows and sets it (ImSwitch `docs/LED_PANEL.md`).
 
 ## Safety
 

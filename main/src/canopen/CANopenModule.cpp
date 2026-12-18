@@ -990,8 +990,10 @@ bool CANopenModule::writeSDO_i32(uint8_t nodeId, uint16_t idx, uint8_t sub, int3
 // CO_SDOclientDownloadBufWrite + CO_SDOclientDownload loop.  CANopenNode v4
 // automatically switches to segmented mode when dataSize > 4 bytes.
 bool CANopenModule::writeSDODomain(uint8_t nodeId, uint16_t index, uint8_t subIndex,
-                                   const uint8_t* data, size_t dataSize)
+                                   const uint8_t* data, size_t dataSize,
+                                   uint32_t* abortCode)
 {
+    if (abortCode) *abortCode = 0;
     if (CO == NULL || CO->SDOclient == NULL) {
         log_e("SDO client not initialized");
         return false;
@@ -1009,6 +1011,7 @@ bool CANopenModule::writeSDODomain(uint8_t nodeId, uint16_t index, uint8_t subIn
         index, subIndex, (uint8_t*)data, dataSize, /*timeoutMs=*/2000);
 
     if (s_sdoMutex) xSemaphoreGive(s_sdoMutex);
+    if (abortCode) *abortCode = (uint32_t)ret;
     if (ret != CO_SDO_AB_NONE) {
         log_e("SDO domain write failed: node 0x%02X idx 0x%04X abort=0x%08lX",
               nodeId, index, (unsigned long)ret);

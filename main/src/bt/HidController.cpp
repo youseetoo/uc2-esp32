@@ -20,6 +20,7 @@
 
 GamePadData gamePadData;
 bool hidIsConnected = false;
+volatile bool hidReportSeen = false;
 
 void setupHidController()
 {
@@ -93,6 +94,8 @@ void hidh_callback(void *handler_args, esp_event_base_t base, int32_t id, void *
                 esp_hidh_dev_dump(param->open.dev, stdout);
                 // print heap
                 ESP_LOGI(TAG, "  heap: %d", ESP.getFreeHeap());
+                gamePadData = GamePadData();
+                hidReportSeen = false;
                 hidIsConnected = true;
             } else {
                 ESP_LOGE(TAG, " OPEN failed!");
@@ -121,8 +124,10 @@ void hidh_callback(void *handler_args, esp_event_base_t base, int32_t id, void *
             hidIsConnected = false;
             const uint8_t *bda = esp_hidh_dev_bda_get(param->close.dev);
             ESP_LOGI(TAG, ESP_BD_ADDR_STR " CLOSE: %s", ESP_BD_ADDR_HEX(bda), esp_hidh_dev_name_get(param->close.dev));
-            // TODO: We need to stop all motors 
-            
+            // BtController::loop() stops the axes; forget the last stick values
+            // so that nothing of this connection reaches the next one.
+            hidReportSeen = false;
+            gamePadData = GamePadData();
             break;
             }
         default: {
@@ -142,10 +147,12 @@ void handleHidInputEvent(esp_hidh_event_data_t *param)
         //log_i("HID input event (updateGamePadDataHyperX): %d", param->input.length);
         const HyperXClutchData *d = (HyperXClutchData*)param->input.data;
         updateGamePadDataHyperX(d);
+        hidReportSeen = true;
     } else if (param->input.length == 9) {
         //log_i("HID input event (updateGamePadDataDS4): %d", param->input.length);
         const DS4Data *d = (DS4Data*)param->input.data;
         updateGamePadDataDS4(d);
+        hidReportSeen = true;
     } else {
         ESP_LOGI(TAG,"unknown size:%d", param->input.length);
     }

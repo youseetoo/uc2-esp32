@@ -597,6 +597,7 @@ extern "C" void setupApp(void)
 		#endif
 		#ifdef MOTOR_CONTROLLER
 		if (runtimeConfig.motor) {
+			BtController::setConnectedEvent(MotorGamePad::connected_event);
 			BtController::setXYZAChangedEvent(MotorGamePad::xyza_changed_event);
 			BtController::setAnalogControllerChangedEvent(MotorGamePad::singlestep_event);
 			BtController::setOptionsChangedEvent(MotorGamePad::options_changed_event);

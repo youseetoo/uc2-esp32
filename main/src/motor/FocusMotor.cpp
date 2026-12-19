@@ -1,6 +1,7 @@
 #include <PinConfig.h>
 #include "../../config.h"
 #include "FocusMotor.h"
+#include "HardLimitDirection.h"
 #include "Wire.h"
 #include "../../cJsonTool.h"
 #include "../state/State.h"
@@ -74,6 +75,7 @@ namespace FocusMotor
 	static bool s_hlRawPressed[MOTOR_AXIS_COUNT] = {false};
 	static bool s_hlStablePressed[MOTOR_AXIS_COUNT] = {false};
 	static uint32_t s_hlRawSinceMs[MOTOR_AXIS_COUNT] = {0};
+	static HardLimitDirection s_hlDirection[MOTOR_AXIS_COUNT]; // which way the axis really moved at contact
 
 	// Why the last move ended. Unlike hardLimitTriggered it stays set when the
 	// switch releases again, until the next move starts.
@@ -611,6 +613,9 @@ namespace FocusMotor
 			s_hlStablePressed[axis] = rawPressed;
 		}
 		bool pressed = s_hlStablePressed[axis];
+		s_hlDirection[axis].sample((int32_t)getCurrentMotorPosition(axis), rawPressed,
+								   !rawPressed && !pressed &&
+									   (uint32_t)(nowMs - s_hlRawSinceMs[axis]) >= HARD_LIMIT_DEBOUNCE_MS);
 
 		// Keep the edge baseline current even while homing, so normal hard-limit
 		// handling never synthesizes a stale edge when it resumes after a run.
@@ -629,9 +634,13 @@ namespace FocusMotor
 		if (pressed && !prevPressed && isRunning(axis))
 		{
 			// Direction of the motion that just hit the endstop = the wall we are
-			// now against. Using the CURRENT commanded direction (not a stale one)
-			// keeps the lockout pointing at the correct end of a shared GPIO.
-			int8_t dir = md->lastCommandedDir;
+			// now against, from the step counter at the moment of contact. The
+			// commanded direction can already be the opposite one (joystick
+			// flipped while the axis still brakes): a lockout from it would block
+			// the way off the switch and free the way into the wall.
+			int8_t dir = s_hlDirection[axis].atContact();
+			if (dir == 0)
+				dir = md->lastCommandedDir;
 			if (dir == 0)
 			{
 				if (md->speed > 0)

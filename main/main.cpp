@@ -131,6 +131,9 @@ CANopenModule canopenModule;
 #ifdef DISPLAY_CONTROLLER
 #include "src/display/DisplayController.h"
 #endif
+#ifdef LEDPANEL_CONTROLLER
+#include "src/ledpanel/LedPanel.h"
+#endif
 #ifdef THERMAL_CONTROLLER
 #include "src/thermal/ThermalController.h"
 #endif
@@ -310,6 +313,9 @@ extern "C" void looper(void *p)
 #endif
 #ifdef DISPLAY_CONTROLLER
 		DisplayController::loop();
+#endif
+#ifdef LEDPANEL_CONTROLLER
+		LedPanel::loop();
 #endif
 #ifdef THERMAL_CONTROLLER
 		ThermalController::loop();
@@ -679,6 +685,9 @@ if (runtimeConfig.fan) {
 #ifdef DISPLAY_CONTROLLER
 	// After Tmp102Controller::setup() so the shared I2C bus is already up.
 	DisplayController::setup();
+#endif
+#ifdef LEDPANEL_CONTROLLER
+	LedPanel::setup();
 #endif
 #ifdef THERMAL_CONTROLLER
 	// Heat-sink NTCs on the illumination board. Runs after LedController::setup()

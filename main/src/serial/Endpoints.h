@@ -141,8 +141,9 @@ __attribute__ ((unused)) static const  char* fan_act_endpoint  = "/fan_act";
 __attribute__ ((unused)) static const  char* fan_get_endpoint  = "/fan_get";
 #endif
 
-// Status OLED (SSD1306 128x32 on the CAN-HAT I2C bus)
-#ifdef DISPLAY_CONTROLLER
+// Status OLED (SSD1306 128x32 on the CAN-HAT I2C bus), the LED panel display node, and a CAN
+// master that forwards both to a display node ("node", DeviceRouter::handleDisplayAct)
+#if defined(DISPLAY_CONTROLLER) || defined(LEDPANEL_CONTROLLER) || defined(CAN_CONTROLLER_CANOPEN)
 __attribute__ ((unused)) static const  char* display_act_endpoint = "/display_act";
 __attribute__ ((unused)) static const  char* display_get_endpoint = "/display_get";
 #endif

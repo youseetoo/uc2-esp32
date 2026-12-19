@@ -46,6 +46,9 @@
 #ifdef LED_CONTROLLER
 #include "../led/LedController.h"
 #endif
+#ifdef LEDPANEL_CONTROLLER
+#include "../ledpanel/LedPanel.h"
+#endif
 #ifdef GALVO_CONTROLLER
 #include "../scanner/GalvoController.h"
 #endif
@@ -994,8 +997,10 @@ bool CANopenModule::writeSDO_i32(uint8_t nodeId, uint16_t idx, uint8_t sub, int3
 // CO_SDOclientDownloadBufWrite + CO_SDOclientDownload loop.  CANopenNode v4
 // automatically switches to segmented mode when dataSize > 4 bytes.
 bool CANopenModule::writeSDODomain(uint8_t nodeId, uint16_t index, uint8_t subIndex,
-                                   const uint8_t* data, size_t dataSize)
+                                   const uint8_t* data, size_t dataSize,
+                                   uint32_t* abortCode)
 {
+    if (abortCode) *abortCode = 0;
     if (CO == NULL || CO->SDOclient == NULL) {
         log_e("SDO client not initialized");
         return false;
@@ -1013,6 +1018,7 @@ bool CANopenModule::writeSDODomain(uint8_t nodeId, uint16_t index, uint8_t subIn
         index, subIndex, (uint8_t*)data, dataSize, /*timeoutMs=*/2000);
 
     if (s_sdoMutex) xSemaphoreGive(s_sdoMutex);
+    if (abortCode) *abortCode = (uint32_t)ret;
     if (ret != CO_SDO_AB_NONE) {
         log_e("SDO domain write failed: node 0x%02X idx 0x%04X abort=0x%08lX",
               nodeId, index, (unsigned long)ret);
@@ -1320,6 +1326,38 @@ void CANopenModule::sdoDownloadAbort()
     log_i("sdoDownloadAbort: stream aborted after %u bytes",
           (unsigned)s_sdoStreamBytesQueued);
 }
+
+// ============================================================================
+// LED panel display — OD extension for 0x2A00 (slave side, DOCS/LED_PANEL_DISPLAY.md)
+//
+// The SDO server calls the write function with stream->dataLength still 0 while more
+// data follows (the transfer outgrew its buffer) and with the full length on the last
+// call. The text is collected here and handed to LedPanel, which parses it in its own
+// loop: nothing slow runs in the CANopen task.
+// ============================================================================
+#ifdef LEDPANEL_CONTROLLER
+static OD_extension_t s_displayJsonExt;
+static char           s_displayJsonBuf[LedPanel::JSON_MAX];
+static size_t         s_displayJsonLen = 0;
+
+static ODR_t onDisplayJsonWrite(OD_stream_t* stream, const void* buf,
+                                OD_size_t count, OD_size_t* countWritten) {
+    if (stream->dataOffset == 0) s_displayJsonLen = 0;      // a new transfer
+    if (s_displayJsonLen + count > sizeof(s_displayJsonBuf)) {
+        s_displayJsonLen = 0;
+        return ODR_DATA_LONG;                                // abort 0x06070012
+    }
+    memcpy(s_displayJsonBuf + s_displayJsonLen, buf, count);
+    s_displayJsonLen += count;
+    stream->dataOffset += count;
+    *countWritten = count;
+    if (stream->dataLength == 0 || stream->dataOffset < stream->dataLength)
+        return ODR_PARTIAL;                                  // more segments follow
+    bool queued = LedPanel::enqueueJson(s_displayJsonBuf, s_displayJsonLen);
+    s_displayJsonLen = 0;
+    return queued ? ODR_OK : ODR_DATA_DEV_STATE;             // abort 0x08000022: queue full
+}
+#endif
 
 // ============================================================================
 // LED pixel data — OD extension for SDO segmented/block transfer (slave side)
@@ -1655,6 +1693,19 @@ void CANopenModule::CO_main_task(void* arg)
                 s_ledShapeExt.write  = onLedShapeWrite;
                 OD_extension_init(shapeEntry, &s_ledShapeExt);
                 log_i("LED shape OD extension registered (0x2212)");
+            }
+        }
+#endif
+
+#ifdef LEDPANEL_CONTROLLER
+        {
+            OD_entry_t* entry = OD_find(OD, UC2_OD::DISPLAY_JSON);
+            if (entry) {
+                s_displayJsonExt.object = nullptr;
+                s_displayJsonExt.read   = nullptr;
+                s_displayJsonExt.write  = onDisplayJsonWrite;
+                OD_extension_init(entry, &s_displayJsonExt);
+                log_i("LED panel display OD extension registered (0x2A00)");
             }
         }
 #endif
@@ -2894,6 +2945,10 @@ void CANopenModule::syncModulesToTpdo()
 
     // Only slaves need to push module state into OD for TPDOs
     if (!runtimeConfig.isSlave()) return;
+
+#ifdef LEDPANEL_CONTROLLER
+    OD_RAM.x2A01_display_state = LedPanel::stateWord();   // read by the master's /display_get
+#endif
 
 #ifdef MOTOR_CONTROLLER
     if (pinConfig.CAN_MULTI_AXIS_SLAVE) {

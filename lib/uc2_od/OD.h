@@ -230,6 +230,9 @@ typedef struct {
     char     x2508_build_timestamp[32];   // __DATE__ " " __TIME__ of the slave firmware
     char     x2509_mac_address[18];        // factory MAC as "AA:BB:CC:DD:EE:FF"
     uint8_t  x250A_commanded_node_id;      // master writes 1..127 to reassign this node's CAN id
+    // LED panel display (0x2A00-0x2A01), node 32 (DOCS/LED_PANEL_DISPLAY.md)
+    // x2A00 display_json is a DOMAIN — no RAM backing; the panel node's OD extension takes the text
+    uint32_t x2A01_display_state;          // mode | brightness << 8 | flags << 16 | updates << 24
     // OTA (0x2F00-0x2F05)
     // x2F00 is a DOMAIN — no RAM backing; handled by OD_extension_init() callback
     uint32_t x2F01_ota_firmware_size;

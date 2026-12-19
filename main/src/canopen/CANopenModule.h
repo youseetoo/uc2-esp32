@@ -66,9 +66,12 @@ public:
     static bool writeSDO_u32(uint8_t nodeId, uint16_t idx, uint8_t sub, uint32_t v, uint32_t timeoutMs = 250);
     static bool writeSDO_i32(uint8_t nodeId, uint16_t idx, uint8_t sub, int32_t  v, uint32_t timeoutMs = 250);
 
-    // SDO domain write for arbitrary-length data (segmented/block transfer)
+    // SDO domain write for arbitrary-length data (segmented/block transfer).
+    // abortCode (optional) gets the SDO abort code, 0 when the write went through
+    // or never reached the bus.
     static bool writeSDODomain(uint8_t nodeId, uint16_t index, uint8_t subIndex,
-                               const uint8_t* data, size_t dataSize);
+                               const uint8_t* data, size_t dataSize,
+                               uint32_t* abortCode = nullptr);
 
     // Streaming SDO download — for large transfers that don't fit in RAM
     // (e.g. OTA firmware images). The caller manages chunk buffering;

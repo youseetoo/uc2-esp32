@@ -77,6 +77,12 @@
 #ifdef DISPLAY_CONTROLLER
 #include "../display/DisplayController.h"
 #endif
+#ifdef LEDPANEL_CONTROLLER
+#include "../ledpanel/LedPanel.h"
+#if defined(DISPLAY_CONTROLLER)
+#error "DISPLAY_CONTROLLER (OLED) and LEDPANEL_CONTROLLER both answer /display_act: build only one"
+#endif
+#endif
 #ifdef FAN_CONTROLLER
 #include "../fan/FanController.h"
 #endif
@@ -861,6 +867,13 @@ namespace SerialProcess
 			serialize(DisplayController::act(jsonDocument));
 		else if (strcmp(task, display_get_endpoint) == 0)
 			serialize(DisplayController::get(jsonDocument));
+#endif
+#ifdef LEDPANEL_CONTROLLER
+		// HUB75 LED panel node: the OLED's commands with more keys (DOCS/LED_PANEL_DISPLAY.md)
+		else if (strcmp(task, display_act_endpoint) == 0)
+			serialize(LedPanel::act(jsonDocument));
+		else if (strcmp(task, display_get_endpoint) == 0)
+			serialize(LedPanel::get(jsonDocument));
 #endif
 #ifdef THERMAL_CONTROLLER
 		// NTC heat-sink monitoring on the illumination board. Only compiled in

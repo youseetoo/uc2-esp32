@@ -14,6 +14,7 @@
 #ifdef CAN_CONTROLLER_CANOPEN
 #include "CANopenModule.h"
 #include "UC2_OD_Indices.h"
+#include "../ledpanel/PanelLogic.h"
 #ifndef CANOPEN_OTA_NO_SENDER
 #include "OtaBinaryReceive.h"
 #endif
@@ -140,6 +141,14 @@ cJSON* DeviceRouter::routeCommand(const char* task, cJSON* doc) {
         return handleI2cAct(doc);
     if (strcmp(task, i2c_get_endpoint) == 0)
         return handleI2cGet(doc);
+
+#ifdef CAN_CONTROLLER_CANOPEN
+    // LED panel display node: forwarded only when the command names a node
+    if (strcmp(task, display_act_endpoint) == 0)
+        return handleDisplayAct(doc);
+    if (strcmp(task, display_get_endpoint) == 0)
+        return handleDisplayGet(doc);
+#endif
 
 #ifdef PTZ_KEYBOARD_CONTROLLER
     // PTZ keyboard bridge — debug/config, local only (USB serial on the node)
@@ -2219,6 +2228,133 @@ cJSON* DeviceRouter::handleI2cGet(cJSON* doc) {
     cJSON* resp = cJSON_CreateObject();
     cJSON_AddStringToObject(resp, "info", "use /i2c_act; it returns data inline");
     return resp;
+#endif
+}
+
+// ============================================================================
+// LED panel display node (UC2_canopen_slave_ledpanel, DOCS/LED_PANEL_DISPLAY.md)
+//
+// A /display_act or /display_get that names a node is for a display node on the
+// bus: the master writes the "display" object as JSON text to the node's 0x2A00
+// (applied in the node's main loop) or reads its state word 0x2A01. Without
+// "node", or with this board's own id, the command stays local (nullptr): the
+// master's OLED, or the panel itself on the panel node.
+// ============================================================================
+#ifdef CAN_CONTROLLER_CANOPEN
+static uint8_t displayNodeOf(cJSON* doc) {
+    cJSON* it = doc ? cJSON_GetObjectItemCaseSensitive(doc, "node") : nullptr;
+    if (!it || !cJSON_IsNumber(it)) return 0;
+    int node = it->valueint;
+    if (node < 1 || node > 127 || node == runtimeConfig.canNodeId) return 0;
+    return (uint8_t)node;
+}
+
+static cJSON* displayReply(uint8_t node, cJSON* doc) {
+    cJSON* resp = cJSON_CreateObject();
+    cJSON_AddNumberToObject(resp, "node", node);
+    cJSON* q = cJSON_GetObjectItem(doc, "qid");
+    if (q && cJSON_IsNumber(q)) cJSON_AddNumberToObject(resp, "qid", q->valueint);
+    return resp;
+}
+
+static const char* displayAbortText(uint32_t abort) {
+    switch (abort) {
+    case 0x06070012UL: return "display JSON too long for the node";
+    case 0x08000022UL: return "display node busy (its queue is full)";
+    case 0x06020000UL: return "node has no LED panel display (no object 0x2A00)";
+    case 0x05040000UL: return "no answer from the display node";
+    default:           return "SDO write to the display node failed";
+    }
+}
+#endif
+
+cJSON* DeviceRouter::handleDisplayAct(cJSON* doc) {
+#ifdef CAN_CONTROLLER_CANOPEN
+    if (!runtimeConfig.isMaster()) return nullptr;
+    uint8_t node = displayNodeOf(doc);
+    if (node == 0) return nullptr;              // local display answers
+
+    cJSON* resp = displayReply(node, doc);
+    cJSON* d = cJSON_GetObjectItem(doc, "display");
+    if (!d || !cJSON_IsObject(d)) {
+        cJSON_AddStringToObject(resp, "error", "missing \"display\" object");
+        return resp;
+    }
+    char* txt = cJSON_PrintUnformatted(d);
+    if (!txt) {
+        cJSON_AddStringToObject(resp, "error", "out of memory");
+        return resp;
+    }
+    size_t len = strlen(txt);
+    if (len > PanelLogic::JSON_MAX) {
+        cJSON_free(txt);
+        cJSON_AddStringToObject(resp, "error", "display object longer than 1000 bytes as JSON");
+        cJSON_AddNumberToObject(resp, "length", (double)len);
+        return resp;
+    }
+    // Probe with the state word first: readSDO fails at once for a node that never announced
+    // itself, and after one unanswered read (100 ms) marks it absent until it boots again. The
+    // domain write has no such gate and would hold the serial task for its 2 s timeout.
+    uint8_t probe[4];
+    size_t probeLen = 0;
+    if (!CANopenModule::readSDO(node, UC2_OD::DISPLAY_STATE, 0, probe, sizeof(probe), &probeLen)) {
+        cJSON_free(txt);
+        cJSON_AddStringToObject(resp, "error", "display node not on the bus (no answer to 0x2A01)");
+        return resp;
+    }
+    // The node takes up to four texts at once and empties its queue every
+    // frame (20 ms): only "queue full" is worth another try.
+    uint32_t abort = 0;
+    bool ok = false;
+    for (int attempt = 0; attempt < 3 && !ok; attempt++) {
+        if (attempt > 0) delay(30);
+        ok = CANopenModule::writeSDODomain(node, UC2_OD::DISPLAY_JSON, 0,
+                                           (const uint8_t*)txt, len, &abort);
+        if (!ok && abort != 0x08000022UL) break;
+    }
+    cJSON_free(txt);
+    if (ok) {
+        cJSON_AddNumberToObject(resp, "success", 1);
+    } else {
+        cJSON_AddStringToObject(resp, "error", displayAbortText(abort));
+        if (abort != 0) cJSON_AddNumberToObject(resp, "abort", (double)abort);
+    }
+    return resp;
+#else
+    return nullptr;
+#endif
+}
+
+cJSON* DeviceRouter::handleDisplayGet(cJSON* doc) {
+#ifdef CAN_CONTROLLER_CANOPEN
+    if (!runtimeConfig.isMaster()) return nullptr;
+    uint8_t node = displayNodeOf(doc);
+    if (node == 0) return nullptr;              // local display answers
+
+    cJSON* resp = displayReply(node, doc);
+    uint8_t b[4] = {0};
+    size_t got = 0;
+    if (!CANopenModule::readSDO(node, UC2_OD::DISPLAY_STATE, 0, b, sizeof(b), &got) || got != 4) {
+        cJSON_AddStringToObject(resp, "error", "no display state from the node (0x2A01)");
+        return resp;
+    }
+    uint32_t w = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    PanelLogic::State st = PanelLogic::unpackState(w);
+    cJSON* d = cJSON_CreateObject();
+    cJSON_AddNumberToObject(d, "present", st.panelOk ? 1 : 0);
+    cJSON_AddStringToObject(d, "type", "ledpanel");
+    cJSON_AddStringToObject(d, "mode",
+        st.mode < PanelLogic::MODE_COUNT ? PanelLogic::MODE_NAMES[st.mode] : "unknown");
+    cJSON_AddNumberToObject(d, "brightness", st.brightness);
+    cJSON_AddNumberToObject(d, "limited", st.limited ? 1 : 0);
+    cJSON_AddNumberToObject(d, "idleFallback", st.idleFallback ? 1 : 0);
+    cJSON_AddNumberToObject(d, "lastRejected", st.rejected ? 1 : 0);
+    cJSON_AddNumberToObject(d, "updates", st.updates);
+    cJSON_AddNumberToObject(d, "state", (double)w);
+    cJSON_AddItemToObject(resp, "display", d);
+    return resp;
+#else
+    return nullptr;
 #endif
 }
 

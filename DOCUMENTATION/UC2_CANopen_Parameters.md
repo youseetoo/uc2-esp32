@@ -44,7 +44,7 @@ Stepper motor control with TMC2209 driver, up to 4 axes per node
 | `0x2001` | 1..4 | `motor_actual_position` | I32 | ro | tpdo1 | Current encoder/step counter position. Updated by syncModulesToTpdo every cycle. |
 | `0x2002` | 1..4 | `motor_speed` | U32 | rw | rpdo1 | Maximum speed for the next move. Persists across moves. |
 | `0x2003` | 0 | `motor_command_word` | U8 | rw | rpdo1 | Per-axis trigger bitmask. Slave reads, executes, clears. |
-| `0x2004` | 1..4 | `motor_status_word` | U8 | ro | tpdo1 | Per-axis status. TPDO-broadcast on change. |
+| `0x2004` | 1..4 | `motor_status_word` | U8 | ro | tpdo1 | Per-axis status (bit 0 running, bit 1 1 Hz toggle, bit 2 last move ended by a... |
 | `0x2005` | 1..4 | `motor_enable` | U8 | rw | rpdo2 | 1=driver enabled, 0=disabled (released). Maps to /motor_set isen. |
 | `0x2006` | 1..4 | `motor_acceleration` | U32 | rw | SDO only | Acceleration profile. SDO-only — set once, used for all moves. |
 | `0x2007` | 1..4 | `motor_is_absolute` | U8 | rw | rpdo2 | 0=relative move, 1=absolute move. Per-axis. |

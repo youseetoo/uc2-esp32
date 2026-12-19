@@ -54,7 +54,8 @@ OD_ATTR_PERSIST_COMM OD_PERSIST_COMM_t OD_PERSIST_COMM = {
     /* RPDO comm params (4 RPDOs — 1400..1403)
      * Master uses these to receive TPDO1 from slaves at node-ids 10..13.
      * COB-ID = 0x180 + slaveNodeId.  Slave's TPDO1 carries motor position+status.
-     * On slaves these RPDOs stay disabled (bit 31 set) unless reconfigured. */
+     * CO_main_task sets bit 31 (disabled) on slaves: they publish their own values
+     * in the same OD slots. */
     .x1400_RPDOCommunicationParameter = {
         .highestSub_indexSupported = 0x05,
         .COB_IDUsedByRPDO = 0x0000018A,  /* 0x180 + node 10 (slave slot 0) */

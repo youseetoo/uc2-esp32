@@ -164,6 +164,7 @@ Retrieve current motor positions and states:
       "stepperid": 0,
       "position": 12500,
       "isDone": 1,
+      "homed": 1,
       "encoderPosition": 3906.25,
       "encoderCount": 1250
     }]
@@ -171,6 +172,15 @@ Retrieve current motor positions and states:
   "qid": 1
 }
 ```
+
+`homed` (per stepper): 1 = the last homing run since power-up succeeded. After a restart it is 0,
+although the position itself is restored from flash: home before moving to stored positions. The key
+is missing on firmware before 2026-12-17.
+
+A move that a limit switch ended is reported with `"hardLimit": 1` next to `isDone`:
+`{"steppers":[{"stepperid":3,"position":11836,"isDone":1,"hardLimit":1}],"qid":171}`. The
+`{"qid":171,"state":"done"}` that follows is unchanged. Over CAN the satellite and the master both
+need firmware from 2026-12-17 or later.
 
 ### Get Linear Encoder Status
 Retrieve encoder-specific information:

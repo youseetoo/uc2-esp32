@@ -110,8 +110,9 @@ section 3 lists further differences between registry/EDS and OD.c (types, bit me
 - Generic SDO bridge for hosts: `{"task":"/can_act","sdo":{"node":40,"index":9731,"sub":0,"op":"r","type":"u8"}}`
   (index and value are decimal on the wire, 9731 = 0x2603; `op` "w" with `"value"`; types u8, u16,
   u32, i32).
-- PDOs (OD.c): every node has RPDO1-4 on COB 0x18A-0x18D (TPDO1 of nodes 10-13), mapped to sub 1-4
-  of 0x2001/0x2004/0x2016; the master reads them in `syncRpdoToModules_master()`. TPDO1 = 0x180+node
+- PDOs (OD.c): RPDO1-4 on COB 0x18A-0x18D (TPDO1 of nodes 10-13), mapped to sub 1-4 of
+  0x2001/0x2004/0x2016; the master reads them in `syncRpdoToModules_master()`. `CO_main_task` switches
+  them off on slaves, which publish their own values in the same slots. TPDO1 = 0x180+node
   (motor position, status, homing; event driven, 10 ms inhibit, 500 ms event timer). TPDO2 (GPIO
   and PTZ nodes, enabled at boot by `GpioCanSlave::setup` / `PtzKeyboard::setup`), TPDO3 (strobed
   sweep latch on motor slaves, `SyncLatch::setupSlave`). Multi-axis satellites

@@ -186,6 +186,10 @@ bool CANopenModule::sendRawFrame(uint32_t id, uint8_t dlc, const uint8_t* data)
 // syncRpdoToModules_master diffs it against the cache like an RPDO slot.
 // ============================================================================
 static constexpr uint8_t MULTI_AXIS_MARKER = 0x4D;
+
+// Motor status word (0x2004): bit 0 running, bit 1 heartbeat toggle (1 Hz),
+// bit 2 last move was ended by a limit switch (older satellites never set it).
+static constexpr uint8_t MOTOR_STATUS_LIMIT_STOP = 0x04;
 struct MultiAxisRaw { int32_t pos; uint8_t status; uint8_t homing; bool valid; };
 static volatile uint8_t s_maNode[CANopenModule::MULTI_AXIS_NODES] = {0};
 static MultiAxisRaw     s_maRaw[CANopenModule::MULTI_AXIS_NODES][4] = {};
@@ -1597,6 +1601,17 @@ void CANopenModule::CO_main_task(void* arg)
             return;
         }
 
+        // RPDO1-4 (TPDO1 of nodes 10-13) fill the master's slots in 0x2001/0x2004/
+        // 0x2016. A satellite publishes its OWN values in the same slots, so leaving
+        // them on lets another motor's position, running and homing state overwrite
+        // them and go out in this node's TPDO1 and SDO replies.
+        if (runtimeConfig.isSlave()) {
+            OD_PERSIST_COMM.x1400_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+            OD_PERSIST_COMM.x1401_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+            OD_PERSIST_COMM.x1402_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+            OD_PERSIST_COMM.x1403_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+        }
+
         // Init PDOs
         err = CO_CANopenInitPDO(CO, CO->em, OD, activeNodeId, &errInfo);
         if (err != CO_ERROR_NO) {
@@ -2781,6 +2796,8 @@ static void applyRemoteMotorUpdate(RemoteSlaveState& slave, int32_t newPos, uint
                     cJSON_AddNumberToObject(item, "stepperid", logicalAx);
                     cJSON_AddNumberToObject(item, "position",  newPos);
                     cJSON_AddNumberToObject(item, "isDone",    1);
+                    if (newStatus & MOTOR_STATUS_LIMIT_STOP)
+                        cJSON_AddNumberToObject(item, "hardLimit", 1);
                     cJSON_AddItemToArray(stprs, item);
                     cJSON_AddNumberToObject(root, "qid", md ? md->qid : -1);
                     char* jsonStr = cJSON_PrintUnformatted(root);
@@ -2808,8 +2825,11 @@ static void applyRemoteMotorUpdate(RemoteSlaveState& slave, int32_t newPos, uint
         // qid cached at dispatch), and stop the master-side timeout watchdog.
         // Gating on homeIsActive avoids spurious events from a slave that homed
         // on its own and guarantees a single report per run.
+        HomeData** hd = HomeMotor::getHomeData();
+        // Mirror the result for HomeMotor::isHomed(). The satellite holds it in
+        // RAM only, so it drops to 0 here when that node restarts.
+        if (hd && hd[logicalAx]) hd[logicalAx]->homeResultCode = newHoming >= 2 ? newHoming : 0;
         if (md && newHoming >= 2 && newHoming != prevHoming) {
-            HomeData** hd = HomeMotor::getHomeData();
             if (hd && hd[logicalAx] && hd[logicalAx]->homeIsActive) {
                 const char* hstatus = (newHoming == 3) ? "timeout" : "done";
                 log_i("Remote home %s: node %u (motor %d) pos=%ld",
@@ -2887,6 +2907,7 @@ void CANopenModule::syncModulesToTpdo()
     bool isRunning = FocusMotor::isRunning(localAxis);
     int32_t newPos = md->currentPosition;
     uint8_t newStatus = isRunning ? 0x01u : 0x00u;
+    if (FocusMotor::stoppedByLimit(localAxis)) newStatus |= MOTOR_STATUS_LIMIT_STOP;
 
     // Heartbeat toggle: flip bit 1 of statusWord every 1 s so that the
     // master's RPDO consumer always sees a data change and refreshes

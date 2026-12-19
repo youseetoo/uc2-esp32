@@ -548,8 +548,9 @@ cJSON* DeviceRouter::handleMotorGet(cJSON* doc) {
     for (uint8_t logicalAx = 0; logicalAx < MOTOR_AXIS_COUNT; logicalAx++) {
         const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::MOTOR, logicalAx);
         if (!route || route->where != UC2::RouteEntry::REMOTE) continue;
-        // Multi-axis satellites push every change within 10 ms; their 0x2001
-        // slots are also written by RPDOs from nodes 10-13, so an SDO read can race.
+        // Multi-axis satellites push every change within 10 ms; on firmware before
+        // 2026-12-17 RPDOs from nodes 10-13 also write their 0x2001 slots, so an
+        // SDO read can race.
         if (CANopenModule::isMultiAxisNode(route->nodeId)) continue;
 
         uint8_t sub = (uint8_t)(route->subAxis + 1);
@@ -600,6 +601,9 @@ cJSON* DeviceRouter::handleMotorGet(cJSON* doc) {
             cJSON_AddItemToArray(respSteppers, rs);
             continue;
         }
+#ifdef HOME_MOTOR
+        cJSON_AddNumberToObject(rs, "homed", HomeMotor::isHomed(stepperid) ? 1 : 0);
+#endif
 
         if (route->where == UC2::RouteEntry::LOCAL) {
             MotorData* d = (stepperid >= 0 && stepperid < MOTOR_AXIS_COUNT) ? FocusMotor::getData()[stepperid] : nullptr;
@@ -842,6 +846,10 @@ cJSON* DeviceRouter::handleHomeAct(cJSON* doc) {
         } else { // REMOTE
 #ifdef CAN_CONTROLLER_CANOPEN
             uint8_t sub = route->subAxis + 1;
+            // endoffset is NOT forwarded: existing FRAME setups send -10000 for Z with
+            // direction -1, which would drive it back into the home switch (limits are
+            // off while homing). Fix the host setups before passing it on.
+            if (homeOffset != 0) log_w("home %d: endoffset %d ignored on a CAN axis", stepperid, homeOffset);
             log_i("Routing home_act to REMOTE node 0x%02X subAxis %d (OD sub 0x%02X) for stepper %d: speed=%d dir=%d timeout=%d release=%d polarity=%d",
                   route->nodeId, route->subAxis, sub, stepperid, homeSpeed, homeDir, homeTimeout, homeRelease, homePolarity);
             CANopenModule::writeSDO_u32(route->nodeId, UC2_OD::HOMING_SPEED, sub, (uint32_t)std::abs(homeSpeed));

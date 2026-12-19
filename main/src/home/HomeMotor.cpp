@@ -911,6 +911,13 @@ case 8: {  // Phase 8: Wait for endstop to be released (for Phase 0 only)
 #endif
 	}
 
+	// False after a restart, although the position itself is restored from NVS.
+	bool isHomed(int axis)
+	{
+		return axis >= 0 && axis < MOTOR_AXIS_COUNT && hdata[axis] &&
+			   !hdata[axis]->homeIsActive && hdata[axis]->homeResultCode == 2;
+	}
+
 	void checkAndProcessHome(Stepper s, int digitalin_val)
 	{
 #ifdef MOTOR_CONTROLLER

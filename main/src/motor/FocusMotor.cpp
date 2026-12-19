@@ -75,6 +75,10 @@ namespace FocusMotor
 	static bool s_hlStablePressed[MOTOR_AXIS_COUNT] = {false};
 	static uint32_t s_hlRawSinceMs[MOTOR_AXIS_COUNT] = {0};
 
+	// Why the last move ended. Unlike hardLimitTriggered it stays set when the
+	// switch releases again, until the next move starts.
+	static bool s_stoppedByLimit[MOTOR_AXIS_COUNT] = {false};
+
 	xSemaphoreHandle xMutex = NULL;
 	xSemaphoreHandle xSerialMutex = NULL; // Mutex for serial JSON output
 
@@ -162,10 +166,12 @@ namespace FocusMotor
 			log_w("Axis %d: motion in dir %d blocked by hard-limit lockout (lockoutDir=%d)",
 				  axis, (int)requestedDir, (int)getData()[axis]->hardLimitLockoutDir);
 			getData()[axis]->stopped = true;
+			s_stoppedByLimit[axis] = true;
 			sendMotorPos(axis, 0, -3); // error report
 			QidRegistry::reportActionError(getData()[axis]->qid);
 			return;
 		}
+		s_stoppedByLimit[axis] = false;
 		if (requestedDir != 0)
 			getData()[axis]->lastCommandedDir = requestedDir;
 
@@ -645,6 +651,7 @@ namespace FocusMotor
 				  axis, endstopState, (int)md->hardLimitPolarity, (int)dir);
 			setHardLimitLockoutDir(axis, dir); // persist so we can escape after a reboot
 			md->hardLimitTriggered = true;
+			s_stoppedByLimit[axis] = true; // before the stop: the report and TPDO1 carry it
 			stopStepper(axis);
 			sendMotorPos(axis, 0, -3); // one-shot error report
 			return;
@@ -756,6 +763,11 @@ namespace FocusMotor
 		return mIsRunning;
 	}
 
+	bool stoppedByLimit(int axis)
+	{
+		return axis >= 0 && axis < MOTOR_AXIS_COUNT && s_stoppedByLimit[axis];
+	}
+
 	// returns json {"steppers":[...]} as qid
 	void sendMotorPos(int i, int arraypos, int qid)
 	{
@@ -819,6 +831,8 @@ namespace FocusMotor
 		cJSON_AddNumberToObject(item, key_stepperid, i);
 		cJSON_AddNumberToObject(item, key_position, data[i]->currentPosition);
 		cJSON_AddNumberToObject(item, "isDone", data[i]->stopped);
+		if (stoppedByLimit(i))
+			cJSON_AddNumberToObject(item, "hardLimit", 1);
 
 
 		arraypos++;

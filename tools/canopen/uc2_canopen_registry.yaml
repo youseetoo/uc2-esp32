@@ -123,11 +123,9 @@ modules:
         default: 0
         bitfield:
           bit0: "is_running"
-          bit1: "is_homed"
-          bit2: "endstop_active"
-          bit3: "stall_detected"
-          bit4: "error"
-        description: "Per-axis status. TPDO-broadcast on change."
+          bit1: "heartbeat_toggle"
+          bit2: "stopped_by_limit"
+        description: "Per-axis status (bit 0 running, bit 1 1 Hz toggle, bit 2 last move ended by a limit switch). TPDO-broadcast on change."
         pdo: tpdo1
         cpp_field: "focusMotor->getStatusBits(axis)"
 

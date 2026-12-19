@@ -92,6 +92,7 @@ namespace HomeMotor
 	void startHome(int axis, int homeTimeout, int homeSpeed, int homeMaxspeed, int homeDirection, int homeEndStopPolarity, int homeEndOffset, int qid, bool hardHome = false);
 	void stopHome(int axis);
 	HomeData** getHomeData();
+	bool isHomed(int axis); // last homing run since power-up succeeded
 	void sendHomeDone(int axis, const char* status = "done");
 };
 #pragma pack(pop)

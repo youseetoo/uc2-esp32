@@ -1,6 +1,9 @@
 #include "MotorJsonParser.h"
 #include "FocusMotor.h"
 #include "../qid/QidRegistry.h"
+#ifdef HOME_MOTOR
+#include "../home/HomeMotor.h"
+#endif
 #ifdef STAGE_SCAN
 #include "StageScan.h"
 #include "FocusScan.h"
@@ -90,6 +93,9 @@ namespace MotorJsonParser
 				FocusMotor::updateData(i);
 				
 				cJsonTool::setJsonInt(aritem, key_position, FocusMotor::getData()[i]->currentPosition);
+#ifdef HOME_MOTOR
+				cJsonTool::setJsonInt(aritem, "homed", HomeMotor::isHomed(i));
+#endif
 				cJSON_AddItemToArray(stprs, aritem);
 			}
 			else if (stop != NULL)
@@ -119,6 +125,9 @@ namespace MotorJsonParser
 			cJsonTool::setJsonInt(aritem, "hardLimitEnabled", FocusMotor::getData()[i]->hardLimitEnabled);
 			cJsonTool::setJsonInt(aritem, "hardLimitPolarity", FocusMotor::getData()[i]->hardLimitPolarity);
 			cJsonTool::setJsonInt(aritem, "hardLimitTriggered", FocusMotor::getData()[i]->hardLimitTriggered);
+#ifdef HOME_MOTOR
+			cJsonTool::setJsonInt(aritem, "homed", HomeMotor::isHomed(i));
+#endif
 			cJSON_AddItemToArray(stprs, aritem);
 			}
 		}

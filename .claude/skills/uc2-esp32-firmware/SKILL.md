@@ -47,6 +47,7 @@ line-level details move, so re-read the code before relying on a number. The gal
 | digitalin/ digitalout/ gpio_can/ i2c/ | E-stop and inputs, outputs, GPIO/collision slave, I2C bridge |
 | bt/ joystick/ ptz/ dial/ | PS4 over BT, DS4 USB-host bridge, Pelco PTZ bridge, M5Dial |
 | heat/ tmp102/ fan/ thermal/ display/ dac/ message/ | temperatures, fan, NTC, OLED, DAC, messages |
+| ledpanel/ | HUB75 LED panel display node (Matrix Portal S3, node 32): LedPanel + PanelLogic.h |
 
 Flag -> source -> endpoint table: references/modules.md.
 
@@ -88,8 +89,8 @@ Flag -> source -> endpoint table: references/modules.md.
   pin exists, else REMOTE to the default node; slave/standalone -> LOCAL or OFF. Inspect and override
   with `/route_get`, `/route_set` (`"persist":1` -> NVS `UC2routes`; `"reset":1`).
 - Node IDs (main/PinConfigDefault.h): master 1, motors A/X/Y/Z 10-13 (B-G 14-19), lasers 20-24,
-  LED 30, second LED board 31, galvo 40, GPIO 60; PTZ bridge 61, M5Dial 62, DS4 bridge 5 (their
-  PinConfig.h). The `node_ids` in the registry YAML and UC2_CANopen_Parameters.md differ; the
+  LED 30, second LED board 31, LED panel display 32, galvo 40, GPIO 60; PTZ bridge 61, M5Dial 62,
+  DS4 bridge 5 (their PinConfig.h). The `node_ids` in the registry YAML and UC2_CANopen_Parameters.md differ; the
   firmware does not use them.
 
 ## Rules that bite
@@ -140,7 +141,8 @@ Flag -> source -> endpoint table: references/modules.md.
   board with CAN `UC2_canopen_standalone_v4_release|_debug`; XIAO slaves
   `UC2_canopen_slave_{motor,accelmotor,laser,led,galvo,gpio,gpio_led}[_release|_debug]` and
   `UC2_canopen_slave_galvo_hr` (DAC8563 board); XIAO bridges `UC2_canopen_bridge_{ptz,ps4_usbhost}`;
-  `m5stack_dial`; without CAN `UC2_2/3/4`, `UC2_WEMOS`, `seeed_xiao_esp32s3*`, `waveshare_esp32s3_*`.
+  LED panel display on an Adafruit Matrix Portal S3 `UC2_canopen_slave_ledpanel[_release|_debug]`
+  (extends the XIAO base; USB-Serial/JTAG, no UF2 touch); `m5stack_dial`; without CAN `UC2_2/3/4`, `UC2_WEMOS`, `seeed_xiao_esp32s3*`, `waveshare_esp32s3_*`.
   Each buildable env has a committed `sdkconfig.<env>` (ESP-IDF options such as the task watchdog).
 - The CANopen envs use `ccache` as compiler launcher (`board_build.cmake_extra_args`). Without a
   `ccache` on PATH every compile fails; install ccache, or put a pass-through `ccache` executable

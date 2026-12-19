@@ -46,6 +46,9 @@
 #ifdef LED_CONTROLLER
 #include "../led/LedController.h"
 #endif
+#ifdef LEDPANEL_CONTROLLER
+#include "../ledpanel/LedPanel.h"
+#endif
 #ifdef GALVO_CONTROLLER
 #include "../scanner/GalvoController.h"
 #endif
@@ -186,6 +189,10 @@ bool CANopenModule::sendRawFrame(uint32_t id, uint8_t dlc, const uint8_t* data)
 // syncRpdoToModules_master diffs it against the cache like an RPDO slot.
 // ============================================================================
 static constexpr uint8_t MULTI_AXIS_MARKER = 0x4D;
+
+// Motor status word (0x2004): bit 0 running, bit 1 heartbeat toggle (1 Hz),
+// bit 2 last move was ended by a limit switch (older satellites never set it).
+static constexpr uint8_t MOTOR_STATUS_LIMIT_STOP = 0x04;
 struct MultiAxisRaw { int32_t pos; uint8_t status; uint8_t homing; bool valid; };
 static volatile uint8_t s_maNode[CANopenModule::MULTI_AXIS_NODES] = {0};
 static MultiAxisRaw     s_maRaw[CANopenModule::MULTI_AXIS_NODES][4] = {};
@@ -990,8 +997,10 @@ bool CANopenModule::writeSDO_i32(uint8_t nodeId, uint16_t idx, uint8_t sub, int3
 // CO_SDOclientDownloadBufWrite + CO_SDOclientDownload loop.  CANopenNode v4
 // automatically switches to segmented mode when dataSize > 4 bytes.
 bool CANopenModule::writeSDODomain(uint8_t nodeId, uint16_t index, uint8_t subIndex,
-                                   const uint8_t* data, size_t dataSize)
+                                   const uint8_t* data, size_t dataSize,
+                                   uint32_t* abortCode)
 {
+    if (abortCode) *abortCode = 0;
     if (CO == NULL || CO->SDOclient == NULL) {
         log_e("SDO client not initialized");
         return false;
@@ -1009,6 +1018,7 @@ bool CANopenModule::writeSDODomain(uint8_t nodeId, uint16_t index, uint8_t subIn
         index, subIndex, (uint8_t*)data, dataSize, /*timeoutMs=*/2000);
 
     if (s_sdoMutex) xSemaphoreGive(s_sdoMutex);
+    if (abortCode) *abortCode = (uint32_t)ret;
     if (ret != CO_SDO_AB_NONE) {
         log_e("SDO domain write failed: node 0x%02X idx 0x%04X abort=0x%08lX",
               nodeId, index, (unsigned long)ret);
@@ -1318,6 +1328,38 @@ void CANopenModule::sdoDownloadAbort()
 }
 
 // ============================================================================
+// LED panel display — OD extension for 0x2A00 (slave side, DOCS/LED_PANEL_DISPLAY.md)
+//
+// The SDO server calls the write function with stream->dataLength still 0 while more
+// data follows (the transfer outgrew its buffer) and with the full length on the last
+// call. The text is collected here and handed to LedPanel, which parses it in its own
+// loop: nothing slow runs in the CANopen task.
+// ============================================================================
+#ifdef LEDPANEL_CONTROLLER
+static OD_extension_t s_displayJsonExt;
+static char           s_displayJsonBuf[LedPanel::JSON_MAX];
+static size_t         s_displayJsonLen = 0;
+
+static ODR_t onDisplayJsonWrite(OD_stream_t* stream, const void* buf,
+                                OD_size_t count, OD_size_t* countWritten) {
+    if (stream->dataOffset == 0) s_displayJsonLen = 0;      // a new transfer
+    if (s_displayJsonLen + count > sizeof(s_displayJsonBuf)) {
+        s_displayJsonLen = 0;
+        return ODR_DATA_LONG;                                // abort 0x06070012
+    }
+    memcpy(s_displayJsonBuf + s_displayJsonLen, buf, count);
+    s_displayJsonLen += count;
+    stream->dataOffset += count;
+    *countWritten = count;
+    if (stream->dataLength == 0 || stream->dataOffset < stream->dataLength)
+        return ODR_PARTIAL;                                  // more segments follow
+    bool queued = LedPanel::enqueueJson(s_displayJsonBuf, s_displayJsonLen);
+    s_displayJsonLen = 0;
+    return queued ? ODR_OK : ODR_DATA_DEV_STATE;             // abort 0x08000022: queue full
+}
+#endif
+
+// ============================================================================
 // LED pixel data — OD extension for SDO segmented/block transfer (slave side)
 //
 // The writes to 0x2210..0x2212 below draw at once, past the mode object. They set
@@ -1597,6 +1639,17 @@ void CANopenModule::CO_main_task(void* arg)
             return;
         }
 
+        // RPDO1-4 (TPDO1 of nodes 10-13) fill the master's slots in 0x2001/0x2004/
+        // 0x2016. A satellite publishes its OWN values in the same slots, so leaving
+        // them on lets another motor's position, running and homing state overwrite
+        // them and go out in this node's TPDO1 and SDO replies.
+        if (runtimeConfig.isSlave()) {
+            OD_PERSIST_COMM.x1400_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+            OD_PERSIST_COMM.x1401_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+            OD_PERSIST_COMM.x1402_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+            OD_PERSIST_COMM.x1403_RPDOCommunicationParameter.COB_IDUsedByRPDO |= 0x80000000u;
+        }
+
         // Init PDOs
         err = CO_CANopenInitPDO(CO, CO->em, OD, activeNodeId, &errInfo);
         if (err != CO_ERROR_NO) {
@@ -1640,6 +1693,19 @@ void CANopenModule::CO_main_task(void* arg)
                 s_ledShapeExt.write  = onLedShapeWrite;
                 OD_extension_init(shapeEntry, &s_ledShapeExt);
                 log_i("LED shape OD extension registered (0x2212)");
+            }
+        }
+#endif
+
+#ifdef LEDPANEL_CONTROLLER
+        {
+            OD_entry_t* entry = OD_find(OD, UC2_OD::DISPLAY_JSON);
+            if (entry) {
+                s_displayJsonExt.object = nullptr;
+                s_displayJsonExt.read   = nullptr;
+                s_displayJsonExt.write  = onDisplayJsonWrite;
+                OD_extension_init(entry, &s_displayJsonExt);
+                log_i("LED panel display OD extension registered (0x2A00)");
             }
         }
 #endif
@@ -2781,6 +2847,8 @@ static void applyRemoteMotorUpdate(RemoteSlaveState& slave, int32_t newPos, uint
                     cJSON_AddNumberToObject(item, "stepperid", logicalAx);
                     cJSON_AddNumberToObject(item, "position",  newPos);
                     cJSON_AddNumberToObject(item, "isDone",    1);
+                    if (newStatus & MOTOR_STATUS_LIMIT_STOP)
+                        cJSON_AddNumberToObject(item, "hardLimit", 1);
                     cJSON_AddItemToArray(stprs, item);
                     cJSON_AddNumberToObject(root, "qid", md ? md->qid : -1);
                     char* jsonStr = cJSON_PrintUnformatted(root);
@@ -2808,8 +2876,11 @@ static void applyRemoteMotorUpdate(RemoteSlaveState& slave, int32_t newPos, uint
         // qid cached at dispatch), and stop the master-side timeout watchdog.
         // Gating on homeIsActive avoids spurious events from a slave that homed
         // on its own and guarantees a single report per run.
+        HomeData** hd = HomeMotor::getHomeData();
+        // Mirror the result for HomeMotor::isHomed(). The satellite holds it in
+        // RAM only, so it drops to 0 here when that node restarts.
+        if (hd && hd[logicalAx]) hd[logicalAx]->homeResultCode = newHoming >= 2 ? newHoming : 0;
         if (md && newHoming >= 2 && newHoming != prevHoming) {
-            HomeData** hd = HomeMotor::getHomeData();
             if (hd && hd[logicalAx] && hd[logicalAx]->homeIsActive) {
                 const char* hstatus = (newHoming == 3) ? "timeout" : "done";
                 log_i("Remote home %s: node %u (motor %d) pos=%ld",
@@ -2875,6 +2946,10 @@ void CANopenModule::syncModulesToTpdo()
     // Only slaves need to push module state into OD for TPDOs
     if (!runtimeConfig.isSlave()) return;
 
+#ifdef LEDPANEL_CONTROLLER
+    OD_RAM.x2A01_display_state = LedPanel::stateWord();   // read by the master's /display_get
+#endif
+
 #ifdef MOTOR_CONTROLLER
     if (pinConfig.CAN_MULTI_AXIS_SLAVE) {
         publishMultiAxisStatus();
@@ -2887,6 +2962,7 @@ void CANopenModule::syncModulesToTpdo()
     bool isRunning = FocusMotor::isRunning(localAxis);
     int32_t newPos = md->currentPosition;
     uint8_t newStatus = isRunning ? 0x01u : 0x00u;
+    if (FocusMotor::stoppedByLimit(localAxis)) newStatus |= MOTOR_STATUS_LIMIT_STOP;
 
     // Heartbeat toggle: flip bit 1 of statusWord every 1 s so that the
     // master's RPDO consumer always sees a data change and refreshes

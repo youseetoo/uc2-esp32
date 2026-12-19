@@ -44,7 +44,7 @@ Stepper motor control with TMC2209 driver, up to 4 axes per node
 | `0x2001` | 1..4 | `motor_actual_position` | I32 | ro | tpdo1 | Current encoder/step counter position. Updated by syncModulesToTpdo every cycle. |
 | `0x2002` | 1..4 | `motor_speed` | U32 | rw | rpdo1 | Maximum speed for the next move. Persists across moves. |
 | `0x2003` | 0 | `motor_command_word` | U8 | rw | rpdo1 | Per-axis trigger bitmask. Slave reads, executes, clears. |
-| `0x2004` | 1..4 | `motor_status_word` | U8 | ro | tpdo1 | Per-axis status. TPDO-broadcast on change. |
+| `0x2004` | 1..4 | `motor_status_word` | U8 | ro | tpdo1 | Per-axis status (bit 0 running, bit 1 1 Hz toggle, bit 2 last move ended by a... |
 | `0x2005` | 1..4 | `motor_enable` | U8 | rw | rpdo2 | 1=driver enabled, 0=disabled (released). Maps to /motor_set isen. |
 | `0x2006` | 1..4 | `motor_acceleration` | U32 | rw | SDO only | Acceleration profile. SDO-only — set once, used for all moves. |
 | `0x2007` | 1..4 | `motor_is_absolute` | U8 | rw | rpdo2 | 0=relative move, 1=absolute move. Per-axis. |
@@ -321,6 +321,24 @@ Generic PID controller (e.g. for focus stabilization)
 | `0x2703` | 0 | `pid_ki` | U32 | rw | SDO only |  |
 | `0x2704` | 0 | `pid_kd` | U32 | rw | SDO only |  |
 | `0x2705` | 0 | `pid_enable` | U8 | rw | SDO only |  |
+
+### Display — base `0x2A00`
+
+HUB75 LED panel display node (UC2_canopen_slave_ledpanel, node 32). The
+master forwards {"task":"/display_act","node":32,"display":{...}} by
+writing the display object as JSON text to 0x2A00; the node applies it in
+its main loop. /display_get with a node reads the state word 0x2A01.
+Protocol: DOCS/LED_PANEL_DISPLAY.md.
+
+
+*Maps to JSON endpoint(s):* `/display_act, /display_get`
+
+*C++ class:* `LedPanel`
+
+| Index | Sub | Name | Type | Access | PDO | Description |
+|-------|-----|------|------|--------|-----|-------------|
+| `0x2A00` | 0 | `display_json` | DOMAIN | wo | SDO only | The display object as JSON text, at most 1000 bytes. Aborts with 0x06070012 w... |
+| `0x2A01` | 0 | `display_state` | U32 | ro | SDO only | State word: bits 0-7 mode (0 off, 1 advert, 2 status, 3 workflow, 4 test), 8-... |
 
 ### Ota — base `0x2F00`
 

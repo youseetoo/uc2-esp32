@@ -32,17 +32,15 @@
 #include "../../JsonKeys.h"
 #include "../canopen/UC2_OD_Indices.h"
 #include "../motor/MotorTypes.h"
+#include "../motor/JoystickAxis.h"
 
 static const char* TAG = "ds4_router";
 
 namespace {
 
-// Same dead-zone / curve constants as MotorGamePad.cpp so the feel is
-// identical to the master's BT path.
-constexpr int   kOffset        = 1025;
-constexpr float kAlpha         = 0.40f;
+// Dead zone and curve come from JoystickAxis.h, shared with the master's
+// Bluetooth path (MotorGamePad.cpp), so both feel the same.
 constexpr float kMaxSpeed      = 5000.0f;
-constexpr float kOneOver32768f = 1.0f / 32768.0f;
 
 // Speed delta below which we don't re-issue a motor SDO burst. Keeps the
 // bus quiet while the operator hovers the stick.
@@ -99,6 +97,13 @@ AxisRuntime s_axis[4]; // indexed by Stepper enum (A=0, X=1, Y=2, Z=3)
 // override survives a reboot. Indexed by Stepper enum, same as s_axis.
 float s_speedMultiplier[4];
 
+// Per-axis direction inversion, same JSON and NVS keys ("joyDir" + axis) as on
+// the master. The pad is wired to this node, so it has to be set on this node.
+bool s_inverted[4] = {false, false, false, false};
+
+// Each axis stays off after a (re)connection until its stick was at rest once.
+JoystickAxis::Gate s_gate[4];
+
 const char* kPrefsNamespace = "UC2";
 
 static inline float defaultSpeedMultiplier(int ax)
@@ -107,14 +112,17 @@ static inline float defaultSpeedMultiplier(int ax)
                               : (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER;
 }
 
-// Load persisted multipliers (falling back to pinConfig defaults) once at
-// startup, mirroring how FocusMotor::fill_data() restores "joyDir" + axis.
-static void loadSpeedMultipliers()
+// Load the persisted multipliers (falling back to pinConfig defaults) and
+// directions once at startup, like FocusMotor::fill_data() on the master.
+static void loadAxisSettings()
 {
     Preferences prefs;
     prefs.begin(kPrefsNamespace, false);
     for (int ax = 0; ax < 4; ax++)
+    {
         s_speedMultiplier[ax] = prefs.getFloat(("joySpd" + String(ax)).c_str(), defaultSpeedMultiplier(ax));
+        s_inverted[ax] = prefs.getBool(("joyDir" + String(ax)).c_str(), false);
+    }
     prefs.end();
 }
 
@@ -128,19 +136,6 @@ uint8_t s_prevDpad    = 8; // released
 bool     s_laserOn        = false;
 uint16_t s_laserIntensity = 32768; // mid-scale by default
 uint8_t  s_ledPattern     = 0;
-
-static inline float curveValue(int16_t raw)
-{
-    const int16_t centred = raw - (raw >= 0 ? kOffset : -kOffset);
-    const float   x       = static_cast<float>(centred) * kOneOver32768f;
-    const float   absX    = std::fabs(x);
-    const float   signX   = (x >= 0.f) ? 1.f : -1.f;
-    if (absX <= kAlpha) return x;
-    const float diff  = absX - kAlpha;
-    const float scale = 1.f - kAlpha;
-    const float quad  = (diff * diff) / (scale * scale);
-    return signX * (kAlpha + quad * (1.f - kAlpha));
-}
 
 // Issue the 6-frame REMOTE motor command. Mirrors DeviceRouter.cpp:285-315.
 // Uses short SDO timeouts + dead-node suppression so a missing slave can't
@@ -211,7 +206,7 @@ static void singleStep(int ax, int32_t position)
 
 static void handleAxis(int16_t value, int ax)
 {
-    if (std::abs(value) <= kOffset) {
+    if (!s_gate[ax].pass(value) || JoystickAxis::atRest(value)) {
         if (s_axis[ax].running) stopAxis(ax);
         return;
     }
@@ -219,9 +214,7 @@ static void handleAxis(int16_t value, int ax)
     if (ax == Stepper::Z && s_axis[Stepper::A].running) stopAxis(Stepper::A);
     if (ax == Stepper::A && s_axis[Stepper::Z].running) stopAxis(Stepper::Z);
 
-    float speed = curveValue(value) * kMaxSpeed;
-    speed *= s_speedMultiplier[ax];
-    startAxis(ax, (int)speed);
+    startAxis(ax, JoystickAxis::speed(value, kMaxSpeed * s_speedMultiplier[ax], s_inverted[ax]));
 }
 
 // Edge: returns true on this tick if `bit` flipped from 0→1 in `cur` vs `prev`.
@@ -324,6 +317,8 @@ static void router_task(void* /*arg*/)
             wasValid = false;
             continue;
         }
+        if (!wasValid)
+            for (auto& gate : s_gate) gate.reset();
         wasValid = true;
 
         // Stick mapping mirrors MotorGamePad::xyza_changed_event(x,y,z,a) ←
@@ -345,7 +340,7 @@ bool begin()
 {
     static bool started = false;
     if (started) return true;
-    loadSpeedMultipliers();
+    loadAxisSettings();
     BaseType_t ok = xTaskCreatePinnedToCore(router_task, "ds4_router",
                                             4096, NULL, 3, NULL, 0);
     if (ok != pdTRUE) {
@@ -358,6 +353,7 @@ bool begin()
 }
 
 // {"task":"/joystick_act", "speedmult": {"steppers": [{"stepperid": 1, "multiplier": 75}]}}
+// {"task":"/joystick_act", "joystickdir": {"steppers": [{"stepperid": 1, "inverted": 1}]}}
 // stepperid follows the Stepper enum (A=0, X=1, Y=2, Z=3), same as /motor_act.
 cJSON* act(cJSON* doc)
 {
@@ -385,10 +381,31 @@ cJSON* act(cJSON* doc)
             ESP_LOGI(TAG, "Set joystick speed multiplier: axis %d = %.2f", axis, multiplier);
         }
     }
+    cJSON* stprs = cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(doc, "joystickdir"), key_steppers);
+    cJSON* stp = nullptr;
+    cJSON_ArrayForEach(stp, stprs)
+    {
+        cJSON* idItem = cJSON_GetObjectItemCaseSensitive(stp, key_stepperid);
+        cJSON* invItem = cJSON_GetObjectItemCaseSensitive(stp, "inverted");
+        if (!cJSON_IsNumber(idItem) || !(cJSON_IsNumber(invItem) || cJSON_IsBool(invItem)))
+            continue;
+        const int axis = idItem->valueint;
+        if (axis < 0 || axis >= 4)
+            continue;
+        const bool inverted = cJSON_IsTrue(invItem) || invItem->valueint != 0;
+        s_inverted[axis] = inverted;
+
+        Preferences prefs;
+        prefs.begin(kPrefsNamespace, false);
+        prefs.putBool(("joyDir" + String(axis)).c_str(), inverted);
+        prefs.end();
+        ESP_LOGI(TAG, "Set joystick direction: axis %d inverted %d", axis, (int)inverted);
+    }
     return get(doc);
 }
 
-// {"task":"/joystick_get"} → current per-axis speed multipliers
+// {"task":"/joystick_get"} → current per-axis speed multipliers and directions
 cJSON* get(cJSON* /*doc*/)
 {
     cJSON* ret = cJSON_CreateObject();
@@ -403,6 +420,14 @@ cJSON* get(cJSON* /*doc*/)
         cJSON_AddNumberToObject(item, key_stepperid, ax);
         cJSON_AddNumberToObject(item, "multiplier", s_speedMultiplier[ax]);
         cJSON_AddItemToArray(stprs, item);
+    }
+    cJSON* dirStprs = cJSON_AddArrayToObject(cJSON_AddObjectToObject(ret, "joystickdir"), key_steppers);
+    for (int ax = 0; dirStprs && ax < 4; ax++) {
+        cJSON* item = cJSON_CreateObject();
+        if (!item) continue;
+        cJSON_AddNumberToObject(item, key_stepperid, ax);
+        cJSON_AddNumberToObject(item, "inverted", s_inverted[ax] ? 1 : 0);
+        cJSON_AddItemToArray(dirStprs, item);
     }
     return ret;
 }

@@ -45,6 +45,7 @@ namespace BtController
     void setTriangleChangedEvent(void (*triangle_changed_event)(int pressed));
     void setSquareChangedEvent(void (*square_changed_event)(int pressed));
     void setDpadChangedEvent(void (*dpad_changed_event)(Dpad::Direction pressed));
+    void setConnectedEvent(void (*connected_event)()); // before the first stick values of a new connection
     void setXYZAChangedEvent(void (*xyza_changed_event)(int x, int y,int z, int a));
     void setAnalogControllerChangedEvent(void (*analogcontroller_event)(int left, int right, bool r1, bool r2, bool l1, bool l2));
     

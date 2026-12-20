@@ -427,6 +427,7 @@ cJSON* DeviceRouter::handleMotorAct(cJSON* doc) {
             }
         }
 
+        bool sent = true; // REMOTE: the node took the command word
         if (route->where == UC2::RouteEntry::LOCAL) {
             // Direct call into FocusMotor — no CAN involved
             log_i("Routing motor_act to LOCAL stepper %d: pos=%ld speed=%u accel=%u abs=%d stop=%d",
@@ -493,6 +494,7 @@ cJSON* DeviceRouter::handleMotorAct(cJSON* doc) {
                 : (uint8_t)(1u << route->subAxis);
             bool ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::MOTOR_COMMAND_WORD, 0x00, cmdWord);
             if (!ok) log_w("Motor SDO failed: node 0x%02X", nodeId);
+            sent = ok;
 
             log_i("Motor cmd -> node 0x%02X axis %u: pos=%ld speed=%u abs=%d stop=%d",
                      nodeId, route->subAxis, (long)pos, speed, isAbs, isStop);
@@ -509,6 +511,7 @@ cJSON* DeviceRouter::handleMotorAct(cJSON* doc) {
         cJSON* rs = cJSON_CreateObject();
         cJSON_AddNumberToObject(rs, "stepperid", stepperid);
         cJSON_AddNumberToObject(rs, "isDone", 0);
+        if (!sent) cJSON_AddNumberToObject(rs, "sent", 0); // only on failure
         cJSON_AddItemToArray(respSteppers, rs);
     }
 

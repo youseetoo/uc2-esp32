@@ -27,6 +27,7 @@ static const char *TAG = "HIDGamePad";
 
 extern GamePadData gamePadData;
 extern bool hidIsConnected;
+extern volatile bool hidReportSeen; // a report arrived since the pad connected
 
 void setupHidController();
 

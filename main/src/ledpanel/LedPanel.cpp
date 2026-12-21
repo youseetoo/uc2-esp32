@@ -29,6 +29,9 @@ namespace LedPanel
     static constexpr uint16_t C_TURQ = pack565(31, 156, 124);
     static constexpr uint16_t C_GREEN = pack565(133, 185, 24);
     static constexpr uint16_t C_BLUE = pack565(26, 89, 217);
+    static constexpr uint16_t C_NAVY = pack565(2, 55, 115);    // logo: cube tops, wordmark
+    static constexpr uint16_t C_OLIVE = pack565(112, 151, 64); // logo: lower left faces
+    static constexpr uint16_t C_DTEAL = pack565(39, 117, 107); // logo: lower right faces
     static constexpr uint16_t C_WHITE = 0xFFFF;
     static constexpr uint16_t C_LIGHT = pack565(170, 170, 170);
     static constexpr uint16_t C_GREY = pack565(90, 90, 90);
@@ -163,26 +166,34 @@ namespace LedPanel
         if (f > 0)
             cv->fillRect(x, y, f, h, C_GREEN);
     }
-    // Isometric cube, half width s, top corner at (cx, y0): top, left and right faces with a dark
-    // gap along the edges, like the cubes of the openUC2 logo. 2s+1 px wide, 2s+1 px high.
-    static void isoCube(int cx, int y0, int s, uint16_t top, uint16_t left, uint16_t right)
+    // One cube of the openUC2 logo (brand guidelines), half width s, top corner at (cx, y0),
+    // 2s+1 px wide, 2s px high: a navy top; each side face split along the line from its inner
+    // top corner to its outer bottom corner, bright above (lime left, teal right), dark below
+    // (olive, dark teal).
+    static void logoCube(int cx, int y0, int s, uint16_t gain)
     {
+        uint16_t top = scale565(C_NAVY, gain);
+        uint16_t lHi = scale565(C_GREEN, gain), lLo = scale565(C_OLIVE, gain);
+        uint16_t rHi = scale565(C_TURQ, gain), rLo = scale565(C_DTEAL, gain);
         for (int dx = -s; dx <= s; dx++)
         {
             int ax = dx < 0 ? -dx : dx;
-            int t0 = y0 + (ax + 1) / 2;     // upper edge of the top face
-            int t1 = y0 + s - (ax + 1) / 2; // lower edge of the top face, edge to the sides
+            int t0 = y0 + ax / 2;     // upper edge of the top face (2:1 isometric)
+            int t1 = y0 + s - ax / 2; // first row of the side faces
             for (int y = t0; y < t1; y++)
                 cv->drawPixel(cx + dx, y, top);
-            if (dx == 0)
-                continue; // front edge stays dark
-            for (int y = t1 + 1; y <= t1 + s; y++)
-                cv->drawPixel(cx + dx, y, dx < 0 ? left : right);
+            int split = y0 + s + ax / 2;
+            for (int y = t1; y < t1 + s; y++)
+                cv->drawPixel(cx + dx, y, dx <= 0 ? (y < split ? lHi : lLo) : (y < split ? rHi : rLo));
         }
     }
-    static void logoCube(int cx, int y0, int s, uint16_t gain)
+    // The seven cubes of the logo as a hexagon, top corners in units of s from the top cube,
+    // back to front. 6s+1 px wide, 6s px high, (cx, y0) is the top corner of the top cube.
+    static const int8_t HEX_CUBES[7][2] = {{0, 0}, {-2, 1}, {2, 1}, {0, 2}, {-2, 3}, {2, 3}, {0, 4}};
+    static void logoHex(int cx, int y0, int s, uint16_t gain)
     {
-        isoCube(cx, y0, s, scale565(C_TURQ, gain), scale565(C_GREEN, gain), scale565(C_BLUE, gain));
+        for (auto &h : HEX_CUBES)
+            logoCube(cx + h[0] * s, y0 + h[1] * s, s, gain);
     }
     static void wordmark(int x, int top)
     {
@@ -255,60 +266,88 @@ namespace LedPanel
 
     static void sceneLogo(uint32_t t)
     {
-        logoCube(10, 1, 9, pulse(t, 3000, 200));
-        wordmark(23, 3);
-        line(adv.url, 23, W, 13, C_LIGHT, F_TINY, advertSince);
-        int grow = (int)(t / 25);
-        cv->drawFastHLine(23, 20, grow < W - 23 ? grow : W - 23, C_TURQ);
+        logoHex(13, 1, 4, pulse(t, 3000, 200));
+        text("open", 30, 2, C_WHITE, F_MID);
+        text("UC2", 30, 11, C_TURQ, F_MID);
+        line(adv.url, 28, W, 20, C_LIGHT, F_TINY, advertSince);
         if (adv.nText > 0)
-            line(adv.text[0], 0, W, 25, C_WHITE, F_TINY, advertSince, true);
+            line(adv.text[0], 0, W, 26, C_WHITE, F_TINY, advertSince, true);
     }
 
-    // Cubes dropped one by one onto the grid, then a beam runs through them.
+    // The seven cubes of the logo stacked bottom up, one by one, then the wordmark types out.
     static void sceneCubes(uint32_t t)
     {
-        for (int x = 1; x < W; x += 4)
-            cv->drawPixel(x, 31, C_GREY); // the grid
-        const int n = 5, s = 4, yRest = 21;
-        const uint32_t dropEvery = 450, dropMs = 350, beamStart = n * dropEvery + 200, beamPxS = 40;
-        int beamX = t > beamStart ? (int)((t - beamStart) * beamPxS / 1000) : -1;
+        const int s = 4, cx = 13, yTop = 4;
+        const uint32_t every = 300, dropMs = 280, typeAt = 7 * every + 300, typeMs = 110;
         uint16_t fade = t > 5500 ? (uint16_t)(t >= 6000 ? 0 : (6000 - t) * 256 / 500) : 256;
-        for (int i = 0; i < n; i++)
+        for (int i = 0; i < 7; i++) // back to front; the bottom cube (6) lands first
         {
-            uint32_t t0 = i * dropEvery;
+            uint32_t t0 = (6 - i) * every;
             if (t < t0)
                 continue;
-            int cx = 6 + i * 13, y0 = yRest;
+            int yRest = yTop + HEX_CUBES[i][1] * s, y0 = yRest;
             if (t < t0 + dropMs)
             {
                 float f = (float)(t - t0) / dropMs; // ease-out fall
-                y0 = -12 + (int)((yRest + 12) * (1.0f - (1.0f - f) * (1.0f - f)));
+                y0 = -2 * s + (int)((yRest + 2 * s) * (1.0f - (1.0f - f) * (1.0f - f)));
             }
-            uint16_t g = (beamX >= cx) ? 256 : 150;
-            logoCube(cx, y0, s, (uint16_t)(g * fade / 256));
+            logoCube(cx + HEX_CUBES[i][0] * s, y0, s, fade);
         }
-        if (beamX >= 0)
-            cv->drawFastHLine(0, yRest + s + 2, beamX < W ? beamX : W, scale565(C_TURQ, fade));
-        if (adv.url[0])
-            line(adv.url, 0, W, 1, scale565(C_LIGHT, fade), F_TINY, advertSince, true);
+        if (t < typeAt)
+            return;
+        int n = (int)((t - typeAt) / typeMs);
+        char buf[5];
+        snprintf(buf, sizeof(buf), "%.*s", n < 4 ? n : 4, "open");
+        text(buf, 31, 5, scale565(C_WHITE, fade), F_MID);
+        if (n > 4)
+        {
+            snprintf(buf, sizeof(buf), "%.*s", n - 4 < 3 ? n - 4 : 3, "UC2");
+            text(buf, 31, 14, scale565(C_TURQ, fade), F_MID);
+        }
+        if (n > 8 && adv.url[0])
+            line(adv.url, 29, W, 25, scale565(C_LIGHT, fade), F_TINY, advertSince);
     }
 
-    // An inverted microscope scanning a well plate.
+    // The FRAME scanning a well plate, side view: the illumination arm over the stage, the plate
+    // in its red holder on the stage, the objective under it and the cube column, whose mirror
+    // folds the light out to the camera on the side. The stage moves the plate a well column at
+    // a time while the map on the right fills.
     static void sceneScope(uint32_t t)
     {
-        cv->fillRect(3, 28, 26, 2, C_GREY);  // base
-        cv->fillRect(25, 6, 3, 22, C_GREY);  // column
-        cv->fillRect(9, 4, 19, 3, C_GREY);   // illumination arm
-        cv->fillRect(10, 7, 5, 2, C_WHITE);  // light
-        cv->fillRect(3, 17, 21, 2, C_LIGHT); // stage plate
-        cv->fillRect(10, 20, 5, 5, C_BLUE);  // objective
-        cv->fillRect(11, 19, 3, 1, C_BLUE);
-        const int cols = 6, rows = 4, wells = cols * rows;
+        const int cols = 6, rows = 4, wells = cols * rows, ax = 17; // ax: the optical axis
         const uint32_t perWell = 250;
         int k = (int)(t / perWell);
         bool flash = (t % perWell) < 80 && k < wells;
-        cv->drawFastVLine(12, 9, 8, flash ? C_WHITE : C_TURQ); // the beam through the sample
-        cv->drawRect(34, 6, 28, 20, C_GREY);                   // plate
+        int shift = 3 - (k < wells ? k % cols : cols - 1); // stage travel
+
+        cv->fillRect(3, 2, 3, 10, C_GREY);  // arm post, behind the stage
+        cv->fillRect(3, 2, 19, 3, C_GREY);  // arm
+        cv->fillRect(ax - 2, 5, 5, 1, C_WHITE); // LED array over the sample
+        cv->fillRect(10 + shift, 9, 14, 1, C_LIGHT); // well plate
+        cv->fillRect(9 + shift, 10, 16, 2, C_RED);   // plate holder
+        cv->fillRect(1, 12, 27, 5, C_DIM);  // stage box
+        cv->drawRect(1, 12, 27, 5, C_GREY);
+        cv->drawFastHLine(0, 17, 29, C_GREY); // lip between the boxes
+        cv->fillRect(1, 18, 27, 3, C_DIM);  // lower box
+        cv->drawRect(1, 18, 27, 3, C_GREY);
+        cv->fillRect(1, 21, 2, 10, C_GREY);  // legs
+        cv->fillRect(26, 21, 2, 10, C_GREY);
+        for (int c = 0; c < 3; c++)          // cube column under the stage
+            for (int r = 0; r < 2; r++)
+                cv->drawRect(11 + c * 4, 22 + r * 4, 4, 4, C_GREY);
+        cv->fillRect(4, 27, 5, 4, pack565(250, 200, 0)); // emergency stop
+        cv->fillRect(5, 25, 3, 2, C_RED);
+
+        // The optical axis: LED -> sample -> objective -> mirror cube -> camera.
+        uint16_t b = flash ? C_WHITE : C_TURQ;
+        cv->drawFastVLine(ax, 6, 3, scale565(C_WHITE, 140)); // illumination onto the sample
+        cv->fillRect(ax - 1, 12, 3, 2, C_LIGHT);              // objective under the plate
+        cv->drawFastVLine(ax, 14, 10, b);                     // down to the mirror (y 23)
+        cv->drawFastHLine(ax, 23, 7, b);                      // folded out to the camera
+        cv->fillRect(24, 21, 7, 5, C_GREY);                   // camera, out past the leg
+        cv->fillRect(24, 22, 1, 3, C_LIGHT);                  // its C-mount
+
+        cv->drawRect(34, 6, 28, 20, C_GREY); // plate map
         for (int i = 0; i < wells; i++)
         {
             int c = i % cols, r = i / cols;

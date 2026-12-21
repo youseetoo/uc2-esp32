@@ -11,7 +11,7 @@ Portal S3, which is a CANopen slave on the FRAME's bus.
 | Board | Adafruit Matrix Portal S3 (ESP32-S3, 8 MB flash) |
 | Env | `UC2_canopen_slave_ledpanel[_release, _debug]`, flag `LEDPANEL_CONTROLLER` |
 | Node id | 32 (`CAN_ID_DISPLAY_0`) |
-| CAN | 3.3 V transceiver on A3 = GPIO10 (TX), A4 = GPIO11 (RX), 500 kbit/s |
+| CAN | 3.3 V transceiver on A4 = GPIO11 (TX), A3 = GPIO10 (RX), 500 kbit/s; with the CAN GPIO board (no XIAO, D0-D1 and D2-D3 bridged): A4 to D2/D3, A3 to D1/D0 |
 | Panel | 64 x 32, 1/16 scan, driven by Adafruit Protomatter (pins in the PinConfig) |
 | Power | 5 V from a buck on the bus's 12 V; the panel draws about 4 A at full white |
 | Sources | `main/src/ledpanel/` (`LedPanel.cpp`, `PanelLogic.h`), tests `test/native/test_ledpanel_logic.cpp` |
@@ -54,9 +54,11 @@ master's own OLED takes the command, as before.
 | `splash` | 1: show the start screen (firmware version) again | — |
 | `clear` | 1: empty title, status, detail, steps; hide the bar | — |
 
-Advert scenes, shown in the given order (default all four): `"logo"` (cube logo, openUC2,
-website), `"cubes"` (cubes put together on the grid, a beam through them), `"scope"` (a
-microscope scanning a well plate), `"ticker"` (the text lines running across).
+Advert scenes, shown in the given order (default all four): `"logo"` (the seven-cube logo in the brand
+colours, openUC2, website), `"cubes"` (the logo's cubes stacked one by one, then the wordmark
+types out), `"scope"` (the FRAME from the side scanning a well plate: light from the arm through
+the plate, objective and cube column, folded out to the camera), `"ticker"` (the text lines
+running across).
 
 Writing a mode, a status, steps or a step counts as an update for `idle`. A `mode` of
 `"status"` or `"workflow"` is shown until `idle` runs out without an update; then the advert

@@ -1999,16 +1999,18 @@ cJSON* CANopenModule::act(cJSON* doc)
         cJSON_AddStringToObject(master, "mac",       OD_RAM.x2509_mac_address);
         cJSON_AddItemToObject(resp, "master", master);
 
-        // Optional discovery probe: SDO-read the MAC from a range of node-ids so
-        // brand-new / unrouted nodes can be found for MAC-keyed provisioning.
-        // {"scan":true,"probeRange":true[,"from":1,"to":127]}. Absent ids
-        // fast-fail (canReachForSDO returns false for nodes that never
-        // announced themselves), so this only spends real time on nodes that
-        // are physically present on the bus.
+        // Discovery probe: SDO-read the MAC from a range of node-ids so nodes
+        // without a route (LED panel 32, overview LED array 31, brand-new boards
+        // for MAC-keyed provisioning) are listed and can be updated too.
+        // On by default; {"scan":true,"probeRange":false} lists routed nodes
+        // only, "from"/"to" narrow the range. Absent ids fast-fail
+        // (canReachForSDO returns false for nodes that never announced
+        // themselves; every node sends a 1 s heartbeat), so this only spends
+        // real time on nodes that are physically present on the bus.
         uint8_t nProbed = 0;
         cJSON* probeItem = cJSON_GetObjectItem(doc, "probeRange");
-        if (probeItem && (cJSON_IsTrue(probeItem) ||
-                          (cJSON_IsNumber(probeItem) && probeItem->valueint != 0))) {
+        if (!probeItem || cJSON_IsTrue(probeItem) ||
+            (cJSON_IsNumber(probeItem) && probeItem->valueint != 0)) {
             int from = 1, to = 127;
             cJSON* f = cJSON_GetObjectItem(doc, "from");
             cJSON* t = cJSON_GetObjectItem(doc, "to");
@@ -2028,7 +2030,6 @@ cJSON* CANopenModule::act(cJSON* doc)
                 cJSON* dev = cJSON_CreateObject();
                 cJSON_AddNumberToObject(dev, "canId",         nid);
                 cJSON_AddNumberToObject(dev, "deviceType",    -1);
-                cJSON_AddStringToObject(dev, "deviceTypeStr", "unrouted");
                 cJSON_AddNumberToObject(dev, "status",        0);
                 cJSON_AddStringToObject(dev, "statusStr",     "idle");
                 cJSON_AddStringToObject(dev, "mac",           macStr);
@@ -2037,8 +2038,22 @@ cJSON* CANopenModule::act(cJSON* doc)
                     cJSON_AddStringToObject(dev, "build", tmp);
                 if (readNodeString((uint8_t)nid, UC2_OD::FIRMWARE_VERSION_STRING, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "fwVersion", tmp);
-                if (readNodeString((uint8_t)nid, UC2_OD::BOARD_NAME, tmp, sizeof(tmp)))
+                // Name the node after its image: "esp32_UC2_canopen_slave_ledpanel_release.bin"
+                // -> "ledpanel", "..._slave_gpio_led_release.bin" -> "gpio_led".
+                char kind[32] = "unrouted";
+                if (readNodeString((uint8_t)nid, UC2_OD::BOARD_NAME, tmp, sizeof(tmp))) {
                     cJSON_AddStringToObject(dev, "fwImage", tmp);
+                    const char* p = strstr(tmp, "_slave_");
+                    if (p) {
+                        p += 7;
+                        const char* e = strstr(p, "_release");
+                        if (!e) e = strstr(p, "_debug");
+                        if (!e) e = strchr(p, '.');
+                        size_t n = e ? (size_t)(e - p) : strlen(p);
+                        if (n > 0 && n < sizeof(kind)) { memcpy(kind, p, n); kind[n] = 0; }
+                    }
+                }
+                cJSON_AddStringToObject(dev, "deviceTypeStr", kind);
                 cJSON_AddItemToArray(arr, dev);
                 nProbed++;
             }

@@ -12,7 +12,7 @@ struct UC2_canopen_slave_ledpanel : PinConfig
      ───────────────────────────────────────────────────────
      Adafruit Matrix Portal S3 (ESP32-S3, 8 MB flash) with a HUB75 RGB panel (Waveshare
      RGB-Matrix-P3-64x32, 1/16 scan) on its HUB75 socket. CAN through a 3.3 V transceiver
-     (e.g. SN65HVD230) on the header: A3 = GPIO10 TX, A4 = GPIO11 RX. The panel and the board
+     (e.g. SN65HVD230) on the header: A3 = GPIO10 RX, A4 = GPIO11 TX. The panel and the board
      get 5 V from a buck on the bus's 12 V; at full white the panel draws about 4 A.
 
      HUB75 pins as wired on the Matrix Portal S3 (Adafruit's Protomatter examples):
@@ -43,8 +43,10 @@ struct UC2_canopen_slave_ledpanel : PinConfig
     uint32_t LEDPANEL_MAX_MA = 3000;
 
     // ── CAN bus ───────────────────────────────────────────────────────────
-    int8_t CAN_TX = GPIO_NUM_10; // A3
-    int8_t CAN_RX = GPIO_NUM_11; // A4
+    // With the CAN GPIO board as transceiver (no XIAO, D0-D1 and D2-D3 bridged): A4 -> D2/D3
+    // (transceiver TXD), A3 -> D1/D0 (transceiver RXD).
+    int8_t CAN_TX = GPIO_NUM_11; // A4
+    int8_t CAN_RX = GPIO_NUM_10; // A3
     uint32_t CAN_ID_CURRENT = CAN_ID_DISPLAY_0; // 32
 
     // Nothing else on this board is driven: no routes, no I2C.

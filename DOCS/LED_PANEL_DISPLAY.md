@@ -19,7 +19,7 @@ Portal S3, which is a CANopen slave on the FRAME's bus.
 ## Commands
 
 The panel takes the same command as the status OLED of the CAN HAT master, `/display_act`,
-with more keys (it ignores the OLED's `contrast` and `name`). Every key is optional; a command
+with more keys (it ignores the OLED's `contrast`). Every key is optional; a command
 changes only the keys it carries.
 
 On the panel's own USB port:
@@ -51,11 +51,12 @@ master's own OLED takes the command, as before.
 | `flip` | 0 / 1: turn the picture by 180° | yes |
 | `on` | 0 / 1: panel dark / lit | yes |
 | `advert` | `{"text": [up to 4 lines], "url": "...", "scenes": [...]}` | yes |
+| `name` | the machine's name, up to 31 characters, as on the OLED's title line; shown under the logo in the `"logo"` scene (scrolls when longer than 16); `""` shows none | yes |
 | `splash` | 1: show the start screen (firmware version) again | — |
 | `clear` | 1: empty title, status, detail, steps; hide the bar | — |
 
 Advert scenes, shown in the given order (default all four): `"logo"` (cube logo, openUC2,
-website), `"cubes"` (cubes put together on the grid, a beam through them), `"scope"` (a
+website, the machine's `name` if set), `"cubes"` (cubes put together on the grid, a beam through them), `"scope"` (a
 microscope scanning a well plate), `"ticker"` (the text lines running across).
 
 Writing a mode, a status, steps or a step counts as an update for `idle`. A `mode` of
@@ -77,7 +78,7 @@ On the panel's USB port, `{"task":"/display_get","qid":3}` returns everything:
  "progress":40,"level":"run","step":-1,"steps":0,"limited":0,"gain":256,"ma":620,
  "idleFallback":0,"updates":12,"rejected":0,"lastRejected":0,
  "advert":{"text":["openUC2 FRAME","Open-source modular microscopy"],"url":"openuc2.com",
- "scenes":["logo","cubes","scope","ticker"]},"fw":"..."},"qid":3}
+ "scenes":["logo","cubes","scope","ticker"]},"name":"","fw":"..."},"qid":3}
 ```
 
 `ma` is the panel current the firmware estimates for the last frame, `gain` the factor (/256)

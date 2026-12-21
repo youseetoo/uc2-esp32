@@ -72,6 +72,10 @@ namespace LedPanel
     };
     static Advert adv;
     static char ticker[ADV_LINES * (ADV_LEN + 5)];
+    // The machine's name (the status OLED's title line, e.g. the Wi-Fi hotspot's name), shown
+    // under the logo; empty: none. Sent by the host like the OLED's "name", kept in NVS.
+    static constexpr int NAME_LEN = 32;
+    static char devName[NAME_LEN];
 
     // ---- Run state ----
     enum Screen : uint8_t { SCR_BLANK = 0, SCR_SPLASH, SCR_ADVERT, SCR_STATUS, SCR_WORKFLOW, SCR_TEST };
@@ -260,6 +264,8 @@ namespace LedPanel
         line(adv.url, 23, W, 13, C_LIGHT, F_TINY, advertSince);
         int grow = (int)(t / 25);
         cv->drawFastHLine(23, 20, grow < W - 23 ? grow : W - 23, C_TURQ);
+        if (devName[0]) // below the cube and the line: centred, scrolls when longer than 16
+            line(devName, 0, W, 24, C_WHITE, F_TINY, advertSince, true);
         if (adv.nText > 0)
             line(adv.text[0], 0, W, 25, C_WHITE, F_TINY, advertSince, true);
     }
@@ -573,6 +579,7 @@ namespace LedPanel
         powerOn = prefs.getUChar("on", 1) != 0;
         idleS = prefs.getUShort("idle", 300);
         interleaveS = prefs.getUShort("ilv", 0);
+        sanitize(prefs.getString("name", "").c_str(), devName, NAME_LEN);
         String a = prefs.getString("adv", "");
         prefs.end();
         if (a.length() > 0)
@@ -597,6 +604,7 @@ namespace LedPanel
             prefs.putUChar("on", powerOn ? 1 : 0);
             prefs.putUShort("idle", idleS);
             prefs.putUShort("ilv", interleaveS);
+            prefs.putString("name", devName);
         }
         if (advert)
         {
@@ -747,6 +755,17 @@ namespace LedPanel
             powerOn = flagOf(j);
             markSettings(now);
         }
+        if ((j = cJSON_GetObjectItem(d, "name")) && cJSON_IsString(j))
+        {
+            char tmp[NAME_LEN];
+            sanitize(j->valuestring, tmp, NAME_LEN);
+            if (strcmp(tmp, devName) != 0)
+            {
+                strcpy(devName, tmp);
+                advertSince = now; // its marquee starts from the beginning
+                markSettings(now);
+            }
+        }
         if ((j = cJSON_GetObjectItem(d, "advert")) && cJSON_IsObject(j))
         {
             applyAdvert(j);
@@ -823,6 +842,7 @@ namespace LedPanel
         cJSON_AddNumberToObject(d, "rejected", rejectedTotal);
         cJSON_AddNumberToObject(d, "lastRejected", rejected ? 1 : 0);
         cJSON_AddItemToObject(d, "advert", advertJson());
+        cJSON_AddStringToObject(d, "name", devName);
         cJSON_AddStringToObject(d, "fw", UC2_FW_VERSION);
         if (lock)
             xSemaphoreGive(lock);

@@ -35,6 +35,19 @@ static void test_status_byte()
             }
 }
 
+// A scan gives an axis no command that stands at the next place already.
+static void test_stands_at()
+{
+    CHECK(report(20, MotionEnd::Reached, 100).standsAt(100, 20));
+    CHECK(report(20, MotionEnd::Stopped, 100).standsAt(100, 20));
+    CHECK(!report(20, MotionEnd::Reached, 101).standsAt(100, 20));
+    CHECK(!report(20, MotionEnd::Open, 100).standsAt(100, 20));    // it only passes there
+    CHECK(!report(20, MotionEnd::Reached, 100).standsAt(100, 21)); // it was sent on since
+    AxisReport turning = report(20, MotionEnd::Reached, 100);
+    turning.moving = true;
+    CHECK(!turning.standsAt(100, 20));
+}
+
 static void test_reached_once_and_after_the_reply()
 {
     MotionRequests m;
@@ -209,6 +222,7 @@ static void test_words()
 int main()
 {
     test_status_byte();
+    test_stands_at();
     test_reached_once_and_after_the_reply();
     test_two_axes_end_together();
     test_replaced();

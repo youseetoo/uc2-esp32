@@ -614,6 +614,16 @@ namespace Motion
         return last.seen;
     }
 
+    bool standsAt(int axis, int32_t steps)
+    {
+        const Route *route = routeOf(axis);
+        if (route == nullptr)
+            return false;
+        const LastReport last = lastReport(*route, axis);
+        Lock table(s_table);
+        return last.report.standsAt(steps, s_sentId[axis]);
+    }
+
     // ---- Scans ----------------------------------------------------------------------
 
     cJSON *scanStart(int qid, uint16_t axes)

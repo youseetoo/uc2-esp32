@@ -27,6 +27,8 @@ namespace Motion
     const UC2::RouteEntry *routeOf(int axis);
     // Where an axis was last reported. False before its first report.
     bool position(int axis, int32_t &steps);
+    // The axis has come to rest there. False also while its board has not reported it yet.
+    bool standsAt(int axis, int32_t steps);
 
     // ---- Scans ----------------------------------------------------------------------
     // One at a time, each in a task of its own. While one runs, the host can start

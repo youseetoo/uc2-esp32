@@ -46,6 +46,13 @@ struct AxisReport
     bool homed = false;                    // since the board started
     int8_t limit = 0;                      // direction an end switch locks: -1, 0 or +1
 
+    // newestId: of the last command this axis was given. While the report is of the one before,
+    // nobody knows where the axis is.
+    bool standsAt(int32_t place, uint8_t newestId) const
+    {
+        return commandId == newestId && end != MotionEnd::Open && !moving && position == place;
+    }
+
     // Bit 0 moving, bit 1 free (the board toggles it once a second), bits 2-4
     // end, bits 5-6 limit (1 = plus, 2 = minus), bit 7 homed
     uint8_t status() const

@@ -153,8 +153,7 @@ namespace StageScan
         int count = 0;
         for (int a = 0; a < 3; ++a)
         {
-            int32_t now;
-            if (!to.moves[a] || (Motion::position(kAxes[a], now) && now == to.at[a])) continue;
+            if (!to.moves[a] || Motion::standsAt(kAxes[a], to.at[a])) continue;
             MotorCommand &c = commands[count].motor;
             commands[count++].axis = kAxes[a];
             c.kind = MotorCommand::Move;

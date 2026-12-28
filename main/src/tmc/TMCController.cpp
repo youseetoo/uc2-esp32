@@ -1,4 +1,5 @@
 #include "TMCController.h"
+#include "../config/RuntimeConfig.h"
 
 
 using namespace FocusMotor;
@@ -456,7 +457,7 @@ namespace TMCController
         TMC2209Stepper &driver = *drivers[0];
         UartLock lock;
         // Determine if this board drives the Z axis (needs more current)
-        bool isZAxis = (pinConfig.CAN_ID_CURRENT == pinConfig.CAN_ID_MOT_Z);
+        bool isZAxis = (runtimeConfig.canNodeId == pinConfig.CAN_ID_MOT_Z);
         if (isZAxis){
             driver.rms_current(current*1.5); // we double the current for the Z axis as it needs more power
         }

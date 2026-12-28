@@ -26,7 +26,7 @@ connected board.
 |---|---|---|---|
 | CAN HAT master, classic ESP32 | `UC2_canopen_master`, `_release`, `_debug` | 1 | node 1, serial 921600, CAN GPIO17/18, all motors/lasers/galvo routed REMOTE, OLED, PS4 BT, no OTA receiver |
 | UC2 v4 board with CAN, classic ESP32 | `UC2_canopen_standalone_v4_release`, `_debug` | 1 | local motors + CAN; `_default` is only the base (no config folder, no cmake args) |
-| XIAO motor slave (FastAccelStepper) | `UC2_canopen_slave_motor`, `_release`, `_debug` | 2 | TMC, encoder, closed loop; node 11 unless `CAN_AXIS_ID` is set |
+| XIAO motor slave (FastAccelStepper) | `UC2_canopen_slave_motor`, `_release`, `_debug` | 2 | TMC, encoder, closed loop; node 11 unless `UC2_CAN_AXIS` is set |
 | XIAO motor slave (AccelStepper) | `UC2_canopen_slave_accelmotor`, `_release`, `_debug` | 2 | |
 | XIAO laser slave | `UC2_canopen_slave_laser`, `_release`, `_debug` | 2 | node 20 |
 | XIAO LED / illumination slave | `UC2_canopen_slave_led`, `_release`, `_debug` | 2 | LED + laser + NTC thermal; node 30 |
@@ -57,12 +57,12 @@ connected board.
   `partitions.bin`.
 - Generated before each build (both gitignored): `main/PinConfig.h` (copy_PinConfig.py) and
   `main/uc2_fw_version.h` (tools/fw_version.py: `UC2_FW_VERSION` from `git describe`, plus `-dirty`;
-  `UC2_FW_IMAGE` from the env and `CAN_AXIS_ID`; reported by `/state_get` and OD 0x2500/0x2501).
+  `UC2_FW_IMAGE` from the env and `UC2_CAN_AXIS`; reported by `/state_get` and OD 0x2500/0x2501).
 - Each env has its own committed `sdkconfig.<env>` in the repo root; a new env needs one too
   (commit #138 added `sdkconfig.UC2_canopen_slave_galvo_hr`).
-- Per-axis motor images: `PLATFORMIO_BUILD_FLAGS="-DCAN_AXIS_ID=CAN_ID_MOT_Y" pio run -e UC2_canopen_slave_motor_release`
-  (how build-frame.yaml makes `_motX/_motY/_motZ/_motA`; PlatformIO appends the variable to
-  `build_flags`).
+- Per-axis motor images: `UC2_CAN_AXIS=Y pio run -e UC2_canopen_slave_motor_release` (A, X, Y or Z).
+  tools/fw_version.py writes the axis' node id into `main/uc2_fw_version.h` as `UC2_FW_NODE_ID`, the
+  default of `NVSConfig::defaultNodeId()`; only the files that include that header recompile.
 
 ## platformio.ini pitfalls
 - The env name minus `_debug` / `_release` / `_hr` must match a folder in `main/config/`.

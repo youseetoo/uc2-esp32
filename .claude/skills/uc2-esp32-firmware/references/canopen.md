@@ -39,10 +39,10 @@ sync), main/src/canopen/DeviceRouter.cpp (master side of each command), lib/uc2_
 | 61 | PTZ keyboard bridge | UC2_canopen_bridge_ptz/PinConfig.h |
 | 62 | M5Stack Dial | m5stack_dial/PinConfig.h |
 
-- Effective id at boot: NVS `uc2cfg`/`canNodeId`, else the board's `CAN_ID_CURRENT`
-  (config/NVSConfig.cpp). LSS can reassign it on a conflict and saves the result.
-- `UC2_canopen_slave_motor` is node 11 unless built with `-DCAN_AXIS_ID=CAN_ID_MOT_<A|X|Y|Z>`
-  (build-frame.yaml injects it with `PLATFORMIO_BUILD_FLAGS`). `waveshare_esp32s3_7inchScreen` is
+- Effective id at boot: NVS `uc2cfg`/`canNodeId`, else `NVSConfig::defaultNodeId()`: the axis a motor
+  image was built for, or the board's `CAN_ID_CURRENT`. LSS can reassign it on a conflict and saves the result.
+- `UC2_canopen_slave_motor` is node 11 unless built with `UC2_CAN_AXIS=<A|X|Y|Z>` in the
+  environment (tools/fw_version.py). `waveshare_esp32s3_7inchScreen` is
   also 11.
 - Change an id: on the node itself `{"task":"/can_act","nodeId":12}` (saves to NVS, communication
   reset, no reboot); from the master `{"task":"/can_act","setRemoteNodeId":12,"target":11}`

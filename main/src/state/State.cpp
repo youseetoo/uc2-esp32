@@ -3,6 +3,7 @@
 #include "uc2_fw_version.h"
 #include "esp_log.h"
 #include "../config/ConfigController.h"
+#include "../config/NVSConfig.h"
 #include "../config/RuntimeConfig.h"
 #include "Preferences.h"
 #include "cJsonTool.h"
@@ -233,13 +234,13 @@ namespace State
 #endif
 			#ifdef CAN_CONTROLLER
 			// Report the active node-id from runtimeConfig (may differ from
-			// pinConfig.CAN_ID_CURRENT after LSS conflict resolution / NVS edits)
+			// the image's default after LSS conflict resolution / NVS edits)
 			cJSON_AddItemToObject(st, "CAN_SLAVE", cJSON_CreateNumber(runtimeConfig.canNodeId));
-			cJSON_AddItemToObject(st, "CAN_SLAVE_DEFAULT", cJSON_CreateNumber(pinConfig.CAN_ID_CURRENT));
+			cJSON_AddItemToObject(st, "CAN_SLAVE_DEFAULT", cJSON_CreateNumber(NVSConfig::defaultNodeId()));
 			#endif
 			#ifdef CAN_CONTROLLER_CANOPEN
 			cJSON_AddItemToObject(st, "CAN_SLAVE", cJSON_CreateNumber(runtimeConfig.canNodeId));
-			cJSON_AddItemToObject(st, "CAN_SLAVE_DEFAULT", cJSON_CreateNumber(pinConfig.CAN_ID_CURRENT));
+			cJSON_AddItemToObject(st, "CAN_SLAVE_DEFAULT", cJSON_CreateNumber(NVSConfig::defaultNodeId()));
 			#endif
 			#ifdef GIT_COMMIT_HASH
 				cJSON_AddItemToObject(st, "git_commit", cJSON_CreateString(GIT_COMMIT_HASH));
@@ -294,7 +295,7 @@ namespace State
 
 		// Generate SSID based on node ID or MAC address
 		#ifdef CAN_BUS_ENABLED
-		String ssid = "UC2-" + String(pinConfig.CAN_ID_CURRENT, HEX);
+		String ssid = "UC2-" + String(runtimeConfig.canNodeId, HEX);
 		ssid.toUpperCase();
 		#else
 		uint8_t mac[6];

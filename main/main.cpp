@@ -263,7 +263,6 @@ extern "C" void looper(void *p)
 #endif
 #ifdef BLUETOOTH
 		if (runtimeConfig.bluetooth) {
-			// Check for long-press homing on PS4/PS5 controller buttons
 			checkBtButtonLongPress();
 			vTaskDelay(1);
 		}
@@ -366,7 +365,7 @@ static BtButtonState btCrossState = {false, 0, false};
 static BtButtonState btCircleState = {false, 0, false};
 static BtButtonState btSquareState = {false, 0, false};    // also drives the bus-power long-press toggle
 
-// Combined Triangle handler: short press = hard limit release
+// Combined Triangle handler: short press = message to the host
 static void handleTriangleCombined(int pressed)
 {
     if (pressed)
@@ -379,7 +378,7 @@ static void handleTriangleCombined(int pressed)
     {
         if (btTriangleState.isPressed && !btTriangleState.longPressTriggered)
         {
-            // Short press - call MessageController for hard limit release
+            // Short press - tell the host
             #ifdef MESSAGE_CONTROLLER
             MessageController::triangle_changed_event(1); // pressed
             MessageController::triangle_changed_event(0); // released

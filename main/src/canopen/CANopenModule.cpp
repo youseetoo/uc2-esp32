@@ -30,7 +30,9 @@
 // SerialProcess is needed by the GPIO-slave TPDO2 sniffer (master-only) as
 // well as the motor-completion path below, so it's hoisted out of the
 // MOTOR_CONTROLLER block.
+#include "../serial/Reply.h"
 #include "../serial/SerialProcess.h"
+#include "../state/State.h"
 #ifdef MOTOR_CONTROLLER
 #include "../motor/FocusMotor.h"
 #include "../motor/SyncLatch.h"
@@ -315,30 +317,17 @@ static void forwardGpioSlaveTpdo(uint8_t nodeId, const uint8_t* d)
           nodeId, (unsigned)estop, (unsigned)in2, (unsigned)in3,
           (unsigned)flags, (unsigned)adcF);
 
-    cJSON* root = cJSON_CreateObject();
-    if (!root) return;
-    cJSON* gpio = cJSON_AddObjectToObject(root, "gpio");
-    if (gpio) {
-        // "event":1 marks this as an asynchronously PUSHED edge (TPDO2), as
-        // opposed to a /gpio_get response which carries the same "gpio" key.
-        // UC2-REST uses this to fire collision callbacks only on real events.
-        cJSON_AddNumberToObject(gpio, "event",    1);
-        cJSON_AddNumberToObject(gpio, "node",     nodeId);
-        cJSON_AddNumberToObject(gpio, "estop",    estopFlag ? 1 : 0);
-        cJSON_AddNumberToObject(gpio, "estopPin", estop);
-        cJSON_AddNumberToObject(gpio, "in2",      in2);
-        cJSON_AddNumberToObject(gpio, "in3",      in3);
-        cJSON_AddNumberToObject(gpio, "flags",    flags);
-        cJSON_AddNumberToObject(gpio, "trip",     trip ? 1 : 0);
-        cJSON_AddNumberToObject(gpio, "filtered", adcF);
-        cJSON_AddNumberToObject(gpio, "raw",      adcR);
-        char* s = cJSON_PrintUnformatted(root);
-        if (s) {
-            SerialProcess::safeSendJsonString(s);
-            free(s);
-        }
-    }
-    cJSON_Delete(root);
+    cJSON* gpio = cJSON_CreateObject();
+    cJSON_AddNumberToObject(gpio, "node",     nodeId);
+    cJSON_AddNumberToObject(gpio, "estop",    estopFlag ? 1 : 0);
+    cJSON_AddNumberToObject(gpio, "estopPin", estop);
+    cJSON_AddNumberToObject(gpio, "in2",      in2);
+    cJSON_AddNumberToObject(gpio, "in3",      in3);
+    cJSON_AddNumberToObject(gpio, "flags",    flags);
+    cJSON_AddNumberToObject(gpio, "trip",     trip ? 1 : 0);
+    cJSON_AddNumberToObject(gpio, "filtered", adcF);
+    cJSON_AddNumberToObject(gpio, "raw",      adcR);
+    SerialProcess::event("gpio", gpio);
 }
 
 // ============================================================================
@@ -375,23 +364,13 @@ static void forwardPtzSlaveTpdo(uint8_t nodeId, const uint8_t* d)
     log_i("ptz bridge EVENT  node=%u type=%s arg=%u seq=%u",
           nodeId, name, (unsigned)d[1], (unsigned)d[2]);
 
-    cJSON* root = cJSON_CreateObject();
-    if (!root) return;
-    cJSON* ptz = cJSON_AddObjectToObject(root, "ptz");
-    if (ptz) {
-        cJSON_AddNumberToObject(ptz, "event", 1);
-        cJSON_AddNumberToObject(ptz, "node",  nodeId);
-        cJSON_AddNumberToObject(ptz, "type",  type);
-        cJSON_AddStringToObject(ptz, "name",  name);
-        cJSON_AddNumberToObject(ptz, "arg",   d[1]);
-        cJSON_AddNumberToObject(ptz, "seq",   d[2]);
-        char* s = cJSON_PrintUnformatted(root);
-        if (s) {
-            SerialProcess::safeSendJsonString(s);
-            free(s);
-        }
-    }
-    cJSON_Delete(root);
+    cJSON* ptz = cJSON_CreateObject();
+    cJSON_AddNumberToObject(ptz, "node",  nodeId);
+    cJSON_AddNumberToObject(ptz, "type",  type);
+    cJSON_AddStringToObject(ptz, "name",  name);
+    cJSON_AddNumberToObject(ptz, "arg",   d[1]);
+    cJSON_AddNumberToObject(ptz, "seq",   d[2]);
+    SerialProcess::event("ptz", ptz);
 }
 
 // Remote-set helper for GPIO1 / GPIO4 on the slave. id ∈ {1, 2} maps to the
@@ -948,9 +927,9 @@ void CANopenModule::emitAxisEmcy(uint8_t axis, uint8_t fault, int32_t posErrStep
 }
 
 #if (CO_CONFIG_EM) & CO_CONFIG_EM_CONSUMER
-// Master-side EMCY consumer: convert an inbound axis-fault EMCY into the same
-// {"axisEvent":{...}} JSON the standalone path emits. Runs in CO stack context
-// — keep it short and non-blocking.
+// Master-side EMCY consumer: an inbound axis-fault EMCY becomes the same event
+// "axis" the standalone path sends (AxisNotify). Runs in CO stack context — keep
+// it short and non-blocking.
 static void axisEmcyRxCallback(const uint16_t ident, const uint16_t errorCode,
                                const uint8_t errorRegister, const uint8_t errorBit,
                                const uint32_t infoCode)
@@ -965,20 +944,12 @@ static void axisEmcyRxCallback(const uint16_t ident, const uint16_t errorCode,
                        : errorBit;
     int32_t posErr = (int32_t)infoCode;
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON *ev = cJSON_AddObjectToObject(root, "axisEvent");
+    cJSON *ev = cJSON_CreateObject();
     cJSON_AddNumberToObject(ev, "node", node);
     cJSON_AddNumberToObject(ev, "axis", axis);
     cJSON_AddStringToObject(ev, "fault", axisFaultNameFromEmcy(errorCode));
     cJSON_AddNumberToObject(ev, "posErrSteps", posErr);
-    cJSON_AddNumberToObject(ev, "event", 1);
-    char *json = cJSON_PrintUnformatted(root);
-    if (json)
-    {
-        SerialProcess::safeSendJsonString(json);
-        free(json);
-    }
-    cJSON_Delete(root);
+    SerialProcess::event("axis", ev);
 }
 #endif
 
@@ -1843,9 +1814,13 @@ bool CANopenModule::readNodeString(uint8_t nodeId, uint16_t index, char* out, si
 //   {"task":"/can_act", "setRemoteNodeId": <newId>,        — reassign by MAC
 //                       "byMac": "AA:BB:CC:DD:EE:FF"}          (master finds it)
 // ============================================================================
+static cJSON* noAnswerFrom(int node)
+{
+    return Reply::refuse(Reply::UNREACHABLE, "node %d did not answer", node);
+}
+
 cJSON* CANopenModule::act(cJSON* doc)
 {
-    cJSON* resp = cJSON_CreateObject();
 
     // ----- generic SDO read/write bridge (master) -----
     // Lets the host read/write any slave OD entry by index/sub. Used by the
@@ -1854,7 +1829,7 @@ cJSON* CANopenModule::act(cJSON* doc)
     //   write: {"task":"/can_act","sdo":{"node":11,"index":8258,"sub":1,
     //           "op":"w","type":"i32","value":123}}
     //   read : {"task":"/can_act","sdo":{"node":11,"index":8256,"sub":1,
-    //           "op":"r","type":"i32"}}  -> {"status":"ok","value":..,"node":11}
+    //           "op":"r","type":"i32"}}  -> {"value":..,"node":11,"index":8256,"sub":1}
     // type ∈ {u8,u16,u32,i32}. index/sub/value are decimal ints on the wire.
     cJSON* sdoItem = cJSON_GetObjectItem(doc, "sdo");
     if (sdoItem && cJSON_IsObject(sdoItem)) {
@@ -1863,36 +1838,36 @@ cJSON* CANopenModule::act(cJSON* doc)
         cJSON* jSub   = cJSON_GetObjectItem(sdoItem, "sub");
         cJSON* jOp    = cJSON_GetObjectItem(sdoItem, "op");
         cJSON* jType  = cJSON_GetObjectItem(sdoItem, "type");
-        if (!cJSON_IsNumber(jNode) || !cJSON_IsNumber(jIndex) || !cJSON_IsNumber(jSub)) {
-            cJSON_AddStringToObject(resp, "status", "error");
-            cJSON_AddStringToObject(resp, "error", "sdo needs node/index/sub");
-            return resp;
-        }
+        if (!cJSON_IsNumber(jNode) || !cJSON_IsNumber(jIndex) || !cJSON_IsNumber(jSub))
+            return Reply::refuse(Reply::BAD_REQUEST, "\"sdo\" needs \"node\", \"index\" and \"sub\"");
         uint8_t  node = (uint8_t)jNode->valueint;
         uint16_t idx  = (uint16_t)jIndex->valueint;
         uint8_t  sub  = (uint8_t)jSub->valueint;
         const char* type = (jType && jType->valuestring) ? jType->valuestring : "i32";
         bool isWrite = (jOp && jOp->valuestring && jOp->valuestring[0] == 'w');
 
+        cJSON* resp = Reply::ok();
+        bool ok;
         if (isWrite) {
             cJSON* jVal = cJSON_GetObjectItem(sdoItem, "value");
             long v = cJSON_IsNumber(jVal) ? (long)jVal->valuedouble : 0;
-            bool ok;
             if      (!strcmp(type, "u8"))  ok = writeSDO_u8 (node, idx, sub, (uint8_t)v);
             else if (!strcmp(type, "u16")) ok = writeSDO_u16(node, idx, sub, (uint16_t)v);
             else if (!strcmp(type, "u32")) ok = writeSDO_u32(node, idx, sub, (uint32_t)v);
             else                           ok = writeSDO_i32(node, idx, sub, (int32_t)v);
-            cJSON_AddStringToObject(resp, "status", ok ? "ok" : "error");
         } else {
             uint8_t buf[8] = {0};
             size_t rd = 0;
-            bool ok = readSDO(node, idx, sub, buf, sizeof(buf), &rd);
+            ok = readSDO(node, idx, sub, buf, sizeof(buf), &rd);
             if (ok) {
                 int32_t val = 0;
                 memcpy(&val, buf, rd < 4 ? rd : 4);
                 cJSON_AddNumberToObject(resp, "value", val);
             }
-            cJSON_AddStringToObject(resp, "status", ok ? "ok" : "error");
+        }
+        if (!ok) {
+            cJSON_Delete(resp);
+            return Reply::refuse(Reply::UNREACHABLE, "node %u did not take or give object 0x%04X:%u", node, idx, sub);
         }
         cJSON_AddNumberToObject(resp, "node", node);
         cJSON_AddNumberToObject(resp, "index", idx);
@@ -2001,6 +1976,7 @@ cJSON* CANopenModule::act(cJSON* doc)
         cJSON_AddStringToObject(master, "fwVersion", OD_RAM.x2500_firmware_version_string);
         cJSON_AddStringToObject(master, "fwImage",   OD_RAM.x2501_board_name);
         cJSON_AddStringToObject(master, "mac",       OD_RAM.x2509_mac_address);
+        cJSON* resp = Reply::ok();
         cJSON_AddItemToObject(resp, "master", master);
 
         // Discovery probe: SDO-read the MAC from a range of node-ids so nodes
@@ -2064,9 +2040,6 @@ cJSON* CANopenModule::act(cJSON* doc)
         }
 
         cJSON_AddItemToObject(resp, "scan", arr);
-        cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-        cJSON_AddNumberToObject(resp, "qid",
-            (qidItem && cJSON_IsNumber(qidItem)) ? qidItem->valueint : 0);
         cJSON_AddNumberToObject(resp, "count", nSeen + nProbed);
         return resp;
     }
@@ -2076,23 +2049,13 @@ cJSON* CANopenModule::act(cJSON* doc)
     if (restartItem && cJSON_IsNumber(restartItem)) {
         int target = restartItem->valueint;
         if (target == 0) {
-            cJSON_AddStringToObject(resp, "status", "rebooting");
-            cJSON_AddNumberToObject(resp, "nodeId", 0);
-            vTaskDelay(pdMS_TO_TICKS(300));
-            esp_restart();
-            return resp;  // unreachable
+            State::restartSoon();
+            return Reply::ok();
         }
-        if (target < 1 || target > 127) {
-            cJSON_AddStringToObject(resp, "status", "error");
-            cJSON_AddStringToObject(resp, "error", "nodeId out of range");
-            return resp;
-        }
-        bool ok = writeSDO_u8((uint8_t)target,
-                              0x2507, 0x00, 1, /*timeoutMs*/ 1000);
-        cJSON_AddStringToObject(resp, "status", ok ? "ok" : "error");
-        cJSON_AddNumberToObject(resp, "nodeId", target);
-        if (!ok) cJSON_AddStringToObject(resp, "error", "SDO write failed");
-        return resp;
+        if (target < 1 || target > 127)
+            return Reply::refuse(Reply::BAD_REQUEST, "no node %d: 1 to 127 are possible", target);
+        return writeSDO_u8((uint8_t)target, UC2_OD::REBOOT_COMMAND, 0x00, 1, /*timeoutMs*/ 1000)
+                   ? Reply::ok() : noAnswerFrom(target);
     }
 
     // ----- setRemoteNodeId: reassign a remote node's CAN id by SDO (0x250A) ----
@@ -2110,11 +2073,8 @@ cJSON* CANopenModule::act(cJSON* doc)
     bool   haveByMac  = byMacItem  && cJSON_IsString(byMacItem);
     if (setIdItem && cJSON_IsNumber(setIdItem) && (haveTarget || haveByMac)) {
         int newId = setIdItem->valueint;
-        if (newId < 1 || newId > 127) {
-            cJSON_AddStringToObject(resp, "status", "error");
-            cJSON_AddStringToObject(resp, "error", "newId out of range (1..127)");
-            return resp;
-        }
+        if (newId < 1 || newId > 127)
+            return Reply::refuse(Reply::BAD_REQUEST, "no node id %d: 1 to 127 are possible", newId);
         int target = -1;
         if (haveByMac) {
             // Probe the bus for the node currently advertising this MAC. Absent
@@ -2128,45 +2088,29 @@ cJSON* CANopenModule::act(cJSON* doc)
                     target = nid;
                 }
             }
-            if (target < 0) {
-                cJSON_AddStringToObject(resp, "status", "error");
-                cJSON_AddStringToObject(resp, "error", "MAC not found on bus");
-                cJSON_AddStringToObject(resp, "mac", wantMac);
-                return resp;
-            }
+            if (target < 0)
+                return Reply::refuse(Reply::UNREACHABLE, "no node on the bus has the MAC address %s", wantMac);
         } else {
             target = targetItem->valueint;
-            if (target < 1 || target > 127) {
-                cJSON_AddStringToObject(resp, "status", "error");
-                cJSON_AddStringToObject(resp, "error", "target out of range (1..127)");
-                return resp;
-            }
+            if (target < 1 || target > 127)
+                return Reply::refuse(Reply::BAD_REQUEST, "no node %d: 1 to 127 are possible", target);
             cJSON* expectMacItem = cJSON_GetObjectItem(doc, "expectMac");
             if (expectMacItem && cJSON_IsString(expectMacItem)) {
                 char macBuf[40];
                 if (!readNodeString((uint8_t)target, UC2_OD::MAC_ADDRESS,
-                                    macBuf, sizeof(macBuf))) {
-                    cJSON_AddStringToObject(resp, "status", "error");
-                    cJSON_AddStringToObject(resp, "error", "could not read target MAC");
-                    cJSON_AddNumberToObject(resp, "target", target);
-                    return resp;
-                }
-                if (strcasecmp(macBuf, expectMacItem->valuestring) != 0) {
-                    cJSON_AddStringToObject(resp, "status", "error");
-                    cJSON_AddStringToObject(resp, "error", "MAC mismatch");
-                    cJSON_AddStringToObject(resp, "mac", macBuf);
-                    cJSON_AddNumberToObject(resp, "target", target);
-                    return resp;
-                }
+                                    macBuf, sizeof(macBuf)))
+                    return noAnswerFrom(target);
+                if (strcasecmp(macBuf, expectMacItem->valuestring) != 0)
+                    return Reply::refuse(Reply::BAD_REQUEST, "node %d has the MAC address %s, not %s",
+                                         target, macBuf, expectMacItem->valuestring);
             }
         }
-        bool ok = writeSDO_u8((uint8_t)target, UC2_OD::COMMANDED_NODE_ID, 0x00,
-                              (uint8_t)newId, /*timeoutMs*/ 1000);
-        cJSON_AddStringToObject(resp, "status", ok ? "ok" : "error");
+        if (!writeSDO_u8((uint8_t)target, UC2_OD::COMMANDED_NODE_ID, 0x00,
+                         (uint8_t)newId, /*timeoutMs*/ 1000))
+            return noAnswerFrom(target);
+        cJSON* resp = Reply::ok();
         cJSON_AddNumberToObject(resp, "target", target);
         cJSON_AddNumberToObject(resp, "newId",  newId);
-        if (haveByMac) cJSON_AddStringToObject(resp, "mac", byMacItem->valuestring);
-        if (!ok) cJSON_AddStringToObject(resp, "error", "SDO write failed");
         return resp;
     }
 
@@ -2191,19 +2135,14 @@ cJSON* CANopenModule::act(cJSON* doc)
         changed = true;
     }
 
+    cJSON* resp = Reply::ok();
+    cJSON_AddNumberToObject(resp, "nodeId",       runtimeConfig.canNodeId);
+    cJSON_AddNumberToObject(resp, "canMotorAxis", runtimeConfig.canMotorAxis);
     if (changed) {
         NVSConfig::saveConfig();
-        cJSON_AddStringToObject(resp, "status", "saved");
-        cJSON_AddNumberToObject(resp, "nodeId",       runtimeConfig.canNodeId);
-        cJSON_AddNumberToObject(resp, "canMotorAxis", runtimeConfig.canMotorAxis);
-        cJSON_AddBoolToObject(resp, "resetting", true);
         // Trigger a CANopen communication reset: CO_main_task will re-init the
         // node stack with the new node ID without requiring esp_restart().
         s_requestedReset = CO_RESET_COMM;
-    } else {
-        cJSON_AddStringToObject(resp, "status", "ok");
-        cJSON_AddNumberToObject(resp, "nodeId",       runtimeConfig.canNodeId);
-        cJSON_AddNumberToObject(resp, "canMotorAxis", runtimeConfig.canMotorAxis);
     }
     return resp;
 }
@@ -2870,15 +2809,8 @@ static void applyRemoteMotorUpdate(RemoteSlaveState& slave, int32_t newPos, uint
                         cJSON_AddNumberToObject(item, "hardLimit", 1);
                     cJSON_AddItemToArray(stprs, item);
                     cJSON_AddNumberToObject(root, "qid", md ? md->qid : -1);
-                    char* jsonStr = cJSON_PrintUnformatted(root);
-                    if (jsonStr) {
-                        SerialProcess::safeSendJsonString(jsonStr);
-                        free(jsonStr);
-                    }
-                } else if (item) {
-                    cJSON_Delete(item);
                 }
-                cJSON_Delete(root);
+                SerialProcess::send(root);
             }
 
             if (md && md->qid > 0) {

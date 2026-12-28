@@ -6,6 +6,7 @@
 #include "JsonKeys.h"
 #include <Preferences.h>
 #include "../canopen/DeviceRouter.h"
+#include "../serial/SerialProcess.h"
 #ifdef MOTOR_CONTROLLER
 #include "../motor/FocusMotor.h"
 #include "../motor/MotorTypes.h"
@@ -165,15 +166,10 @@ namespace MessageController
 		*/
 	ESP_LOGI(TAG, "act");
 	cJSON *message = cJSON_GetObjectItem(ob, "message");
-	int qid = 0;
-	if (message != NULL){
-    	qid = cJsonTool::getJsonInt(message, "qid");
-		int key = cJsonTool::getJsonInt(message, "key");
-		int value = cJsonTool::getJsonInt(message, "value");
-		// now we print this data over serial	
-		sendMesageSerial(key, value);
-	}
-		return qid;
+		if (message == NULL)
+			return -1;
+		sendMesageSerial(cJsonTool::getJsonInt(message, "key"), cJsonTool::getJsonInt(message, "value"));
+		return 0;
 	}
 
 	// Custom function accessible by the API
@@ -187,25 +183,12 @@ namespace MessageController
 		return j;
 	}
 
-	// home done returns
-	//{"message":{...}} thats the qid
 	void sendMesageSerial(int key, int value)
 	{
-		// send home done to client
 		log_i("key: %i, value: %i", key, value);
-		cJSON *json = cJSON_CreateObject();
 		cJSON *message = cJSON_CreateObject();
-		cJSON_AddItemToObject(json, "message", message);
-		cJSON *jsonkey = cJSON_CreateNumber(key);
-		cJSON *jsonvalue = cJSON_CreateNumber(value);
-		cJSON_AddItemToObject(message, "key", jsonkey);
-		cJSON_AddItemToObject(message, "data", jsonvalue);
-		Serial.println("++");
-		char *ret = cJSON_PrintUnformatted(json);
-		cJSON_Delete(json);  // Only delete the top-level object
-		Serial.println(ret);
-		free(ret);
-		Serial.println("--");
-
+		cJSON_AddNumberToObject(message, "key", key);
+		cJSON_AddNumberToObject(message, "data", value);
+		SerialProcess::event("message", message);
 	}
 }

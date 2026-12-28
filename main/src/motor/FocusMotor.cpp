@@ -850,33 +850,8 @@ namespace FocusMotor
 		i2c_master::pushMotorPosToDial();
 #endif
 
-		// CRITICAL: Serialize to string BEFORE releasing mutex to prevent doc from being freed
-		// This ensures atomic operation: create JSON -> serialize -> delete
-		char *jsonString = cJSON_PrintUnformatted(root);
-
-		// Check if serialization was successful before proceeding
-		if (jsonString == NULL)
-		{
-			log_e("Failed to serialize motor position JSON for motor %d", i);
-			cJSON_Delete(root);
-			xSemaphoreGive(xSerialMutex);
-			return;
-		}
-
-		// Delete cJSON object immediately after serialization
-		cJSON_Delete(root);
-		root = NULL;
-
-		// Release mutex AFTER JSON operations are complete
 		xSemaphoreGive(xSerialMutex);
-
-		// Now send the pre-serialized string through the safe output queue
-		SerialProcess::safeSendJsonString(jsonString);
-
-		// Free the serialized string - cJSON_PrintUnformatted allocates with malloc
-		free(jsonString);
-		jsonString = NULL;
-
+		SerialProcess::send(root);
 	}
 
 	void stopStepper(int i)

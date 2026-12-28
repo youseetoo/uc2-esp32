@@ -65,8 +65,8 @@ class Master:
         return None
 
     def version(self):
-        reply = self.ask({"task": "/state_get", "qid": 1}, "state", 2)
-        return reply and reply["state"].get("identifier_version")
+        reply = self.ask({"task": "/state_get", "qid": 1}, "firmware", 2)
+        return reply and reply["firmware"]
 
     def nodes(self):
         """{node id: (version, image)} of every board on the bus."""

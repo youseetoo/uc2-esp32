@@ -62,21 +62,9 @@ namespace StrobeSweep
     static volatile int s_axis = 1;
     static volatile uint8_t s_motorNode = 0;
     static volatile uint32_t s_trigUs = 100;
-    static char s_reportBuf[1400];
 
     bool isRunning() { return s_running; }
     void stop() { s_stop = true; }
-
-    static void emit(cJSON *j)
-    {
-        char *s = cJSON_PrintUnformatted(j);
-        if (s)
-        {
-            SerialProcess::safeSendJsonString(s);
-            free(s);
-        }
-        cJSON_Delete(j);
-    }
 
     static void pushPosition(uint16_t n, int32_t x)
     {
@@ -175,8 +163,15 @@ namespace StrobeSweep
     {
         if (b.count == 0)
             return;
-        if (b.format(s_reportBuf, sizeof(s_reportBuf)) > 0)
-            SerialProcess::safeSendJsonString(s_reportBuf);
+        cJSON *report = cJSON_CreateObject();
+        cJSON *n = cJSON_AddArrayToObject(report, "n");
+        cJSON *x = cJSON_AddArrayToObject(report, "x");
+        for (int i = 0; i < b.count; ++i)
+        {
+            cJSON_AddItemToArray(n, cJSON_CreateNumber(b.n[i]));
+            cJSON_AddItemToArray(x, cJSON_CreateNumber(b.x[i]));
+        }
+        SerialProcess::event("sweep", report);
         b.clear();
     }
 
@@ -414,7 +409,7 @@ namespace StrobeSweep
         cJsonTool::setJsonInt(j, "qid", p.qid);
         if (o.error)
             cJSON_AddStringToObject(j, "error", o.error);
-        emit(j);
+        SerialProcess::send(j);
         log_i("strobesweep done: %lu frames, %lu camera pulses, %ld flashes, %lu positions%s%s",
               (unsigned long)o.frames, (unsigned long)s_cameraPulses, flashes, (unsigned long)o.positions,
               o.error ? ", error: " : "", o.error ? o.error : "");
@@ -432,7 +427,7 @@ namespace StrobeSweep
         cJsonTool::setJsonInt(j, "aborted", 0);
         cJsonTool::setJsonInt(j, "qid", qid);
         cJSON_AddStringToObject(j, "error", error);
-        emit(j);
+        SerialProcess::send(j);
     }
 
     void parseJson(cJSON *doc)

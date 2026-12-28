@@ -63,23 +63,15 @@ namespace AxisNotify
         portEXIT_CRITICAL(&s_mux);
     }
 
-    // Emit the {"axisEvent":{...}} JSON on the local serial channel.
     static void emitJson(const Event &e)
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON *ev = cJSON_AddObjectToObject(root, "axisEvent");
+        cJSON *ev = cJSON_CreateObject();
         cJSON_AddNumberToObject(ev, "axis", e.axis);
         cJSON_AddStringToObject(ev, "fault", faultName(e.fault));
         cJSON_AddNumberToObject(ev, "posErrSteps", e.posErrSteps);
         cJSON_AddNumberToObject(ev, "commandedSteps", e.commandedSteps);
         cJSON_AddNumberToObject(ev, "measuredSteps", e.measuredSteps);
-        char *json = cJSON_PrintUnformatted(root);
-        if (json)
-        {
-            SerialProcess::safeSendJsonString(json);
-            free(json);
-        }
-        cJSON_Delete(root);
+        SerialProcess::event("axis", ev);
     }
 
     void loop()
@@ -108,7 +100,7 @@ namespace AxisNotify
                 continue;
             }
 #endif
-            // Standalone (or a master with a local fault): emit JSON directly.
+            // Standalone (or a master with a local fault)
             emitJson(e);
         }
     }

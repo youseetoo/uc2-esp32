@@ -1,28 +1,22 @@
 #pragma once
 #include "cJSON.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "freertos/queue.h"
-#include "Arduino.h"
+#include <stdint.h>
 
+// The serial port to the host: one JSON object per line in both directions
+// (DOCS/SERIAL_PROTOCOL.md). Three kinds of line leave this board:
+//   reply  exactly one per request, written here from what the handler returns
+//   end    one per request that takes time, written by motor/Motion.cpp
+//   event  what nobody asked for: event()
 namespace SerialProcess
 {
-    // Queue-based processing to handle serial load without blocking main thread
-    extern QueueHandle_t serialMSGQueue;	// Queue that buffers incoming messages and delegates them to the appropriate task
-	extern TaskHandle_t xHandle;			// Task handle for the serial task
-	extern QueueHandle_t serialOutputQueue;	// Queue for thread-safe serial output
-	extern TaskHandle_t xOutputHandle;		// Task handle for serial output task
-
-    void jsonProcessor(char * task,cJSON * jsonDocument);
-    void serialize(cJSON * doc);
-    void serialize(int success);
-    void safeSerializeJson(cJSON * doc);  // Thread-safe JSON serialization
-    void safeSendJsonString(char* jsonString); // Send pre-serialized JSON string with delimiters
-    void serialTask(void *p);             // Serial processing task
-    void serialOutputTask(void *p);       // Serial output task
-    void safePrintln(const char* message); // Thread-safe Serial.println replacement
     void setup();
-    void loop();
-    void addJsonToQueue(cJSON * doc);   // Add a cJSON object to the processing queue
-};
+    void loop(); // reads the port
 
+    // Send a line; waits while the queue is full. Takes the JSON over.
+    void send(cJSON *line);
+    // Send an event; dropped while the queue is full, and the next one says how
+    // many were lost. Takes the fields over.
+    void event(const char *name, cJSON *fields = nullptr);
+
+    uint32_t droppedLines(); // lines from the host that were no JSON object
+}

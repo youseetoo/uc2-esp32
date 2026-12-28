@@ -13,7 +13,7 @@
 // reception and the motor node latches its position (TPDO3). Otherwise the
 // sweep task fires everything locally.
 //
-// Reports while running: {"strobesweep":{"n":[1,2,...],"x":[steps,...]}}
+// Reports while running: {"event":"sweep","n":[1,2,...],"x":[steps,...]}
 // Completion: {"strobesweep":true,"frames":N,"camera":N,"flashes":N|-1,
 //   "positions":N,"latch":0|1,"strobe":0|1,"aborted":0|1,"success":0|1,
 //   "qid":q[,"error":"..."]}

@@ -1,7 +1,6 @@
-// Host test of the strobed-sweep decision logic and report format.
+// Host test of the strobed-sweep decision logic.
 #include "../../main/src/motor/StrobeSweepLogic.h"
 #include "test_harness.h"
-#include <cstring>
 
 using namespace StrobeSweepLogic;
 
@@ -56,26 +55,18 @@ static void test_ticks_and_timeout()
     CHECK(timeoutUs(0, 33333, -200000, 20000) == 30000000LL + 10000000);  // 10 s travel x3 + 10 s
 }
 
-static void test_report_format()
+static void test_report_batch()
 {
     ReportBatch b;
     CHECK(!b.push(1, 1000, 3));
     CHECK(!b.push(2, -1500, 3));
     CHECK(b.push(4, 2147483647, 3));  // n=3 lost on the bus: gap stays visible
-    char buf[256];
-    const int n = b.format(buf, sizeof(buf));
-    CHECK(n > 0);
-    CHECK(std::strcmp(buf, "{\"strobesweep\":{\"n\":[1,2,4],\"x\":[1000,-1500,2147483647]}}") == 0);
-    char tiny[20];
-    CHECK(b.format(tiny, sizeof(tiny)) == -1);
+    CHECK(b.count == 3 && b.n[2] == 4 && b.x[2] == 2147483647);
     b.clear();
-    CHECK(b.format(buf, sizeof(buf)) > 0 && std::strcmp(buf, "{\"strobesweep\":{\"n\":[],\"x\":[]}}") == 0);
-    // a full batch of the largest values fits the firmware's 1400-byte buffer
-    ReportBatch big;
-    for (int i = 0; i < kMaxReport; ++i)
-        big.push(65535, (-2147483647 - 1), kMaxReport);
-    static char out[1400];
-    CHECK(big.format(out, sizeof(out)) > 0);
+    CHECK(b.count == 0);
+    for (int i = 0; i < kMaxReport + 5; ++i)
+        b.push(65535, -1, kMaxReport);
+    CHECK(b.count == kMaxReport);  // more than fit are left out
 }
 
 static void test_success()
@@ -92,7 +83,7 @@ int main()
     test_can_decision();
     test_exit_rules();
     test_ticks_and_timeout();
-    test_report_format();
+    test_report_batch();
     test_success();
     FINISH("strobe sweep logic");
 }

@@ -341,9 +341,7 @@ extern "C" void looper(void *p)
 		if ((pinConfig.dumpHeap|| 0)  && lastHeapUpdateTime + 500000 < esp_timer_get_time())
 		{ //
 			/* code */
-			char buffer[64];
-			snprintf(buffer, sizeof(buffer), "free heap:%lu", (unsigned long)ESP.getFreeHeap());
-			SerialProcess::safePrintln(buffer);
+			log_i("free heap: %lu", (unsigned long)ESP.getFreeHeap());
 			lastHeapUpdateTime = esp_timer_get_time();
 		}
 		// Allow other tasks to run and reset the WDT
@@ -457,7 +455,7 @@ static void handleSquareCombined(int pressed)
             uint32_t pressDuration = millis() - btSquareState.pressStartTime;
             if (pressDuration > 3000)
             {
-                SerialProcess::safePrintln("Square button long-press detected, rebooting...");
+                log_w("Square button long-press detected, rebooting...");
                 ESP.restart();
             }
             else
@@ -504,10 +502,6 @@ extern "C" void setupApp(void)
 	log_i("SetupApp");
 	// setup debugging level
 	esp_log_level_set("*", ESP_LOG_DEBUG); // set all components to INFO level
-
-	//delay(10000);
-	// switch off debug messages 
-	//esp_log_level_set("*", ESP_LOG_NONE);
 #ifdef DESP32S3_MODEL_XIAO
   pinMode(LED_BUILTIN, OUTPUT);
 #endif	
@@ -734,14 +728,18 @@ PtzRouter::begin();
 //#ifdef BUZZER_CONTROLLER //TODO: We have to add this to the cmakelist.txt
 BuzzerController::setup();
 //#endif
-SerialProcess::safePrintln("{'setup':'done'}");
+SerialProcess::event("start"); // ready; a host that was connected learns of the restart
 }
 
 extern "C" void app_main(void)
 {
 	// Disable brownout detector
 	// WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
-	// esp_log_level_set("*", ESP_LOG_NONE);
+#if CORE_DEBUG_LEVEL == 0
+	// A release image sends the lines of the protocol on this port and nothing else.
+	// ESP-IDF has log lines of its own, which the level of a build does not cover.
+	esp_log_set_vprintf([](const char *, va_list) { return 0; });
+#endif
 	log_i("Start setup");
 	
 	// IMPORTANT: Set RX buffer size BEFORE Serial.begin()!
@@ -754,8 +752,7 @@ extern "C" void app_main(void)
 	// Start Serial
 	Serial.begin(pinConfig.BAUDRATE); // default is 115200
 	delay(100); // Give serial time to initialize
-	Serial.println("DEBUG: Serial initialized");
-	Serial.printf("DEBUG: Baudrate=%lu, RX buffer size will be set\n", pinConfig.BAUDRATE);
+	log_i("Serial initialized, baudrate %lu", pinConfig.BAUDRATE);
 	
 	// ------------------------------------------------------------------
     // DEBUG-only block
@@ -807,7 +804,7 @@ extern "C" void app_main(void)
 	if (false and !hasBooted)
 	{ // some ESPs are freaking out on start, but this is not a good solution
 		// Set the flag to indicate that the ESP32 has booted once
-		SerialProcess::safePrintln("First boot");
+		log_i("First boot");
 		preferences.putBool("hasBooted", true);
 		preferences.end();
 		ESP.restart(); // Restart the ESP32 immediately
@@ -818,23 +815,13 @@ extern "C" void app_main(void)
 	log_i("Setting up serial for XIAO");
 	Serial.setTimeout(pinConfig.serialTimeout);
 	
-	// Note: RX/TX buffer sizes are set BEFORE Serial.begin() above
-	// The calls below are no longer needed and are kept for reference only
-	#ifndef ESP32S3_MODEL_XIAO
-	// For ESP32 classic boards
-	Serial.println("DEBUG: Using ESP32 classic configuration");
-	#endif
-	
-	#ifdef ESP32S3_MODEL_XIAO
-	// Do NOT call Serial.setTxTimeoutMs(0) here. In the HWCDC (USB-Serial/JTAG)
+	// Do NOT call Serial.setTxTimeoutMs(0) on an ESP32-S3. In the HWCDC (USB-Serial/JTAG)
 	// driver a zero timeout makes HWCDC::flush() conclude "host gone" right
 	// away: it marks the port disconnected and discards the TX ring buffer.
-	// serialOutputTask flushes after every message, so every reply longer than
+	// The writer of SerialProcess flushes after every line, so every line longer than
 	// one 64-byte USB packet was truncated, and the rest only trickled out with
-	// the next write. The default (100 ms) only blocks serialOutputTask, and
+	// the next write. The default (100 ms) only blocks that writer, and
 	// only while a host is attached but not reading.
-	Serial.println("DEBUG: Using ESP32S3 XIAO configuration");
-	#endif
 
 	// initialize the pin/settings configurator
 	log_i("Config::setup");
@@ -846,13 +833,6 @@ extern "C" void app_main(void)
 	// initialize the module controller
 	setupApp();
 
-	// print heap just before launching the main loop for the first time
-	if(0){
-		char buffer[64];
-		snprintf(buffer, sizeof(buffer), "free heap:%lu", (unsigned long)ESP.getFreeHeap());
-		SerialProcess::safePrintln(buffer);
-	}
-	
 	// Run main loop on Core 1, let motor tasks use Core 0 for separation
 	xTaskCreatePinnedToCore(&looper, "loop", pinConfig.MAIN_TASK_STACKSIZE, NULL, pinConfig.DEFAULT_TASK_PRIORITY, NULL, 1);
 	// xTaskCreate(&looper, "loop", 8128, NULL, 5, NULL);

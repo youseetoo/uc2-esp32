@@ -957,18 +957,17 @@ namespace AxisController
         updateFeedback(axis);
     }
 
-    // Push the calibration outcome to the host as an async JSON event so the
-    // measured numbers are available without a follow-up SDO/OD read:
-    //  {"axisCalibration":{"axis":1,"ok":1,"countsPerStep":0.15688,"countSign":-1,
-    //    "stepsPerCount":6.37,"backlashCounts":3,"backlashSteps":19,
-    //    "residualScatter":6,"quality":100,"microsteps":16,"fault":"NONE"}}
+    // Send the calibration outcome to the host as an event, so the measured
+    // numbers are available without a follow-up SDO/OD read:
+    //  {"event":"calibration","axis":1,"valid":1,"countsPerStep":0.15688,"countSign":-1,
+    //   "stepsPerCount":6.37,"backlashCounts":3,"backlashSteps":19,
+    //   "residualScatter":6,"quality":100,"microsteps":16,"fault":"NONE"}
     static void emitCalibrationJson(int axis, bool ok, uint8_t fault)
     {
         const AxisCalibration &c = g_axes[axis].cal;
-        cJSON *root = cJSON_CreateObject();
-        cJSON *o = cJSON_AddObjectToObject(root, "axisCalibration");
+        cJSON *o = cJSON_CreateObject();
         cJSON_AddNumberToObject(o, "axis", axis);
-        cJSON_AddNumberToObject(o, "ok", ok ? 1 : 0);
+        cJSON_AddNumberToObject(o, "valid", ok ? 1 : 0);
         if (ok)
         {
             double cps = (double)c.countsPerStep_q16 / 65536.0;
@@ -1007,13 +1006,7 @@ namespace AxisController
             }
         }
         cJSON_AddStringToObject(o, "fault", AxisNotify::faultName(fault));
-        char *json = cJSON_PrintUnformatted(root);
-        if (json)
-        {
-            SerialProcess::safeSendJsonString(json);
-            free(json);
-        }
-        cJSON_Delete(root);
+        SerialProcess::event("calibration", o);
     }
 
     // ------------------------------------------------------------- calibration
@@ -1134,13 +1127,12 @@ namespace AxisController
 
         // Emit the whole table as one event: plot counts vs steps to judge
         // linearity, and compare the two legs to see hysteresis.
-        cJSON *root = cJSON_CreateObject();
-        cJSON *o = cJSON_AddObjectToObject(root, "encoderTable");
+        cJSON *o = cJSON_CreateObject();
         cJSON_AddNumberToObject(o, "axis", axis);
         cJSON_AddNumberToObject(o, "stepSize", stepSize);
         cJSON_AddNumberToObject(o, "points", points);
         cJSON_AddNumberToObject(o, "speed", speed);
-        cJSON_AddNumberToObject(o, "ok", ok ? 1 : 0);
+        cJSON_AddNumberToObject(o, "valid", ok ? 1 : 0);
         cJSON *arr = cJSON_AddArrayToObject(o, "data");
         for (int i = 0; i < n; i++)
         {
@@ -1149,13 +1141,7 @@ namespace AxisController
             cJSON_AddItemToArray(pair, cJSON_CreateNumber(cntsArr[i]));
             cJSON_AddItemToArray(arr, pair);
         }
-        char *json = cJSON_PrintUnformatted(root);
-        if (json)
-        {
-            SerialProcess::safeSendJsonString(json);
-            free(json);
-        }
-        cJSON_Delete(root);
+        SerialProcess::event("encoder_table", o);
 
         reanchorOrigin(axis); // sweep moved us around; re-anchor cleanly
         AxisWatchdog::reset(a.wdState);

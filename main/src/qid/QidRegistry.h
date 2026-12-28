@@ -73,13 +73,4 @@ namespace QidRegistry
 
     // Check for timed-out QIDs - call from FocusMotor::loop()
     void tickTimeout();
-
-    // Process /qid_state JSON command
-    int handleQidStateQuery(cJSON *doc);
-
-    // Process /qid_pause JSON command
-    int handleQidPause(cJSON *doc);
-
-    // Process /qid_resume JSON command
-    int handleQidResume(cJSON *doc);
 };

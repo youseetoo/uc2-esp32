@@ -1,9 +1,7 @@
 #pragma once
 // Decision logic of the strobed sweep. Pure C++11, host-testable
 // (test/native/test_strobe_sweep.cpp). StrobeSweep.cpp owns the hardware side.
-#include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 
 namespace StrobeSweepLogic
 {
@@ -114,8 +112,7 @@ namespace StrobeSweepLogic
         return !aborted && !error && cameraPulses > 0;
     }
 
-    // Collects (frame count, position) pairs and formats them as
-    // {"strobesweep":{"n":[...],"x":[...]}}.
+    // Collects (frame count, position) pairs for one event "sweep".
     struct ReportBatch
     {
         uint16_t n[kMaxReport];
@@ -135,32 +132,5 @@ namespace StrobeSweepLogic
         }
 
         void clear() { count = 0; }
-
-        // Bytes written without the terminator, or -1 when buf is too small.
-        int format(char *buf, size_t len) const
-        {
-            size_t used = 0;
-            auto put = [&](const char *fmt, long v, bool withValue) -> bool {
-                const int w = withValue ? snprintf(buf + used, len - used, fmt, v)
-                                        : snprintf(buf + used, len - used, "%s", fmt);
-                if (w < 0 || (size_t)w >= len - used)
-                    return false;
-                used += (size_t)w;
-                return true;
-            };
-            if (len == 0 || !put("{\"strobesweep\":{\"n\":[", 0, false))
-                return -1;
-            for (int i = 0; i < count; ++i)
-                if (!put(i ? ",%ld" : "%ld", (long)n[i], true))
-                    return -1;
-            if (!put("],\"x\":[", 0, false))
-                return -1;
-            for (int i = 0; i < count; ++i)
-                if (!put(i ? ",%ld" : "%ld", (long)x[i], true))
-                    return -1;
-            if (!put("]}}", 0, false))
-                return -1;
-            return (int)used;
-        }
     };
 }

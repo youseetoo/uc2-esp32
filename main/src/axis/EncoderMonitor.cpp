@@ -57,19 +57,12 @@ namespace EncoderMonitor
 
     static void emitReport(int axis, const Snapshot &s)
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON *m = cJSON_AddObjectToObject(root, "encoderMonitor");
+        cJSON *m = cJSON_CreateObject();
         cJSON_AddNumberToObject(m, "axis", axis);
         cJSON_AddNumberToObject(m, "count", (double)s.count);
         cJSON_AddNumberToObject(m, "delta", (double)s.delta);
         cJSON_AddNumberToObject(m, "dtMs", s.intervalMs);
-        char *json = cJSON_PrintUnformatted(root);
-        if (json)
-        {
-            SerialProcess::safeSendJsonString(json);
-            free(json);
-        }
-        cJSON_Delete(root);
+        SerialProcess::event("encoder", m);
     }
 
     void tick(int axis, int64_t rawCounts, uint32_t nowMs)

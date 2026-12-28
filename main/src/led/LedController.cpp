@@ -5,7 +5,8 @@
 #include <Adafruit_NeoPixel.h>
 #include "cJSON.h"
 #include "PinConfig.h" // user-provided config, if needed
-#include "../qid/QidRegistry.h"
+#include "../serial/Reply.h"
+#include "../serial/SerialProcess.h"
 #include "src/serial/SerialProcess.h"
 #include "../canopen/DeviceRouter.h"
 #ifdef THERMAL_CONTROLLER
@@ -132,7 +133,7 @@ namespace LedController
 
 		if (matrix->begin() != 0)
 		{
-			Serial.println("Protomatter init failed");
+			log_e("Protomatter init failed");
 			while (1)
 				delay(10);
 		}
@@ -177,7 +178,7 @@ namespace LedController
 
 #ifdef WAVESHARE_ESP32S3_LEDARRAY
 		// This will enable the masterboard to take over control of the LED array, too (alongside the firmware)
-		Serial.println("WAVESHARE_ESP32S3_LEDARRAY");
+		log_i("WAVESHARE_ESP32S3_LEDARRAY");
 		pinMode(14, OUTPUT);
 		pinMode(6, INPUT);
 		gpio_matrix_in(6, SIG_IN_FUNC212_IDX, false);
@@ -727,14 +728,6 @@ namespace LedController
 			return false;
 		}
 
-		// 2) Extract qid (if present)
-		cmd.qid = 0;
-		cJSON *jqid = cJSON_GetObjectItem(root, "qid");
-		if (jqid && cJSON_IsNumber(jqid))
-		{
-			cmd.qid = jqid->valueint;
-		}
-
 		// 3) Look for the "led" object
 		cJSON *ledObj = cJSON_GetObjectItem(root, "led");
 		if (!ledObj || !cJSON_IsObject(ledObj))
@@ -980,7 +973,6 @@ namespace LedController
 		// Build a LedCommand and dispatch through execLedCommand so the same
 		// thermal protection / mode handling logic applies as for JSON input.
 		LedCommand cmd{};
-		cmd.qid = 0;
 		cmd.r = (colour >> 16) & 0xFF;
 		cmd.g = (colour >> 8)  & 0xFF;
 		cmd.b = (colour)       & 0xFF;
@@ -1154,34 +1146,21 @@ namespace LedController
 	// 13) The main 'act' function that the user calls
 	//     to pass cJSON with LED commands
 	// ------------------------------------------------
-	int act(cJSON *root)
+	cJSON *act(cJSON *root)
 	{
 		LedCommand cmd;
 		if (!parseLedCommand(root, cmd))
-		{
-			// Invalid or missing "task": "/led_arr"
-			return -1;
-		}
+			return Reply::refuse(Reply::BAD_REQUEST, "\"led\" has no known \"action\"");
+		if (cmd.mode != LedMode::OFF && thermalBlocked("act"))
+			return Reply::refuse(Reply::BUSY, "the lamp is too hot and stays off until it has cooled down");
 		cJSON *ledArray = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "led"), "led_array");
 #ifndef HUB75
 		if (cmd.mode == LedMode::ARRAY && cJSON_IsArray(ledArray))
-		{
-			if (!thermalBlocked("setArray"))
-				setArray(ledArray);
-		}
+			setArray(ledArray);
 		else
 #endif
 			execLedCommand(cmd);
-
-
-		// LED is synchronous: register and immediately report done
-		if (cmd.qid > 0)
-		{
-			QidRegistry::registerQid(cmd.qid, 1);
-			QidRegistry::reportActionDone(cmd.qid);
-		}
-
-		return cmd.qid; // return the same QID
+		return Reply::ok();
 	}
 
 	// ------------------------------------------------
@@ -1250,6 +1229,14 @@ namespace LedController
 		}
 	}
 
+	static void tellHost(const char *state, const char *message)
+	{
+		cJSON *led = cJSON_CreateObject();
+		cJSON_AddStringToObject(led, "state", state);
+		cJSON_AddStringToObject(led, "message", message);
+		SerialProcess::event("led", led);
+	}
+
 	void loop()
 	{
 		// LED auto-off safety: Monitor high intensity LEDs and auto-shut off to prevent overheating
@@ -1277,9 +1264,7 @@ namespace LedController
 				highIntensityWarningShown = true;
 				log_w("WARNING: LED total intensity %d has been high for %lu ms. Auto-off in %lu ms to prevent overheating!",
 					  currentTotalIntensity, elapsedTime, pinConfig.LED_AUTO_OFF_TIME_MS - elapsedTime);
-				Serial.println("+|");
-				Serial.println("{\"led\":{\"warning\":\"High intensity detected - hardware can overheat and be destroyed!\"}}");
-				Serial.println("--");
+				tellHost("warning", "The lamp has been bright for long and will switch off to protect itself");
 			}
 
 			// Auto-off when time limit exceeded
@@ -1293,9 +1278,7 @@ namespace LedController
 				turnOff();
 
 				// Send warning message to user
-				Serial.println("++");
-				Serial.println("{\"led\":{\"error\":\"AUTO-OFF: LEDs too hot! Hardware protection activated. Reduce intensity or wait before restarting.\"}}");
-				Serial.println("--");
+				tellHost("off", "The lamp was bright for too long and switched off to protect itself");
 
 				// Reset tracking (user must send new command to restart)
 				highIntensityStartTime = 0;

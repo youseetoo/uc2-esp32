@@ -3,7 +3,6 @@
  * @brief High-speed galvo scanner core implementation
  * 
  * Based on LASERSCANNER standalone project.
- * Uses printf for guaranteed serial output.
  */
 
 #include "HighSpeedScannerCore.h"
@@ -37,7 +36,7 @@
 #define GALVO_RMT_MAX_LOOP_COUNT 1023
 #include <cmath>
 #include <cstring>
-#include <stdio.h>
+#include "esp32-hal-log.h"
 #include <new>
 
 static const char* TAG = "Scanner";
@@ -46,8 +45,7 @@ static const char* TAG = "Scanner";
 // (serial replies, IDLE0, setup). Added to every line period.
 static constexpr uint64_t kHostSlotUs = SCANNER_HOST_SLOT_US;
 
-// Use printf for guaranteed output
-#define SCANNER_LOG(fmt, ...) printf("[%s] " fmt "\n", TAG, ##__VA_ARGS__)
+#define SCANNER_LOG(fmt, ...) log_i("[%s] " fmt, TAG, ##__VA_ARGS__)
 
 // High pulse of width_us on a GPIO (both output banks); pin < 0 = no pin
 static inline void pinPulse(int pin, uint32_t width_us)

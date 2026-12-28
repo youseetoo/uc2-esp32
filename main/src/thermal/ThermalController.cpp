@@ -139,20 +139,10 @@ namespace ThermalController
     }
 
     // ── unsolicited notifications ────────────────────────────────────────
-    // Pushed through SerialProcess so they get the same "++\n...\n--\n"
-    // framing and the same thread-safe output queue as every other reply.
-    static void announce(const char *event, const char *detail)
+    static void announce(const char *what, const char *detail)
     {
-        cJSON *root = cJSON_CreateObject();
-        if (root == NULL)
-            return;
         cJSON *t = cJSON_CreateObject();
-        if (t == NULL)
-        {
-            cJSON_Delete(root);
-            return;
-        }
-        cJSON_AddStringToObject(t, "event", event);
+        cJSON_AddStringToObject(t, "what", what);
         cJSON_AddStringToObject(t, "state", stateName(state));
         if (!isnan(meanC))
             cJsonTool::setJsonFloat(t, "meanC", meanC);
@@ -160,8 +150,7 @@ namespace ThermalController
             cJsonTool::setJsonFloat(t, "maxC", maxC);
         if (detail != NULL)
             cJSON_AddStringToObject(t, "detail", detail);
-        cJSON_AddItemToObject(root, "temp", t);
-        SerialProcess::serialize(root); // takes ownership
+        SerialProcess::event("temperature", t);
     }
 
     // ── power cut ────────────────────────────────────────────────────────

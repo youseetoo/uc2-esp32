@@ -10,6 +10,7 @@
 #include "../motor/FocusMotor.h"
 #include "../motor/MotorJsonParser.h"
 #include "../canopen/DeviceRouter.h"
+#include "../serial/SerialProcess.h"
 using namespace FocusMotor;
 
 
@@ -901,13 +902,8 @@ case 8: {  // Phase 8: Wait for endstop to be released (for Phase 0 only)
 		cJSON_AddItemToObject(home, "status", cJSON_CreateString(status));
 		cJSON_AddItemToObject(home, "pos", cJSON_CreateNumber(FocusMotor::getData()[axis]->currentPosition));
 		cJsonTool::setJsonInt(json, keyQueueID, hdata[axis]->qid);
-		char *ret = cJSON_PrintUnformatted(json);
-		log_i("[HomeMotor] sendHomeDone axis=%d status=%s: %s", axis, status, ret);
-		Serial.println("++");
-		Serial.println(ret);
-		cJSON_Delete(json);
-		Serial.println("--");
-		free(ret);
+		log_i("[HomeMotor] sendHomeDone axis=%d status=%s", axis, status);
+		SerialProcess::send(json);
 #endif
 	}
 

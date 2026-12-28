@@ -37,8 +37,8 @@ namespace LaserController
     
     // Main API functions
     int getLaserVal(int LASERid);
-    bool setLaserVal(int LASERid, int LASERval, int qid = 0);
-    bool setLaserVal(int LASERid, int LASERval, int LASERdespeckle, int LASERdespecklePeriod, int qid = 0);
+    bool setLaserVal(int LASERid, int LASERval);
+    bool setLaserVal(int LASERid, int LASERval, int LASERdespeckle, int LASERdespecklePeriod);
     
     // Backward compatibility - keep old defines for external code
     static int& PWM_CHANNEL_LASER_0 = PWM_CHANNEL_LASER[0];
@@ -71,7 +71,7 @@ namespace LaserController
     static bool isDEBUG = false;
 
     void LASER_despeckle(int LASERdespeckle, int LASERid, int LASERperiod);
-    int act(cJSON * ob);
+    cJSON * act(cJSON * ob);
     void configurePWM(int servoPin, int resolution, int ledChannel, int frequency);
     void moveServo(int ledChannel, int angle, int frequency, int resolution);
 
@@ -93,9 +93,6 @@ namespace LaserController
     void handleShortClick(int direction); // Handle short click actions
     void executeHoldAction(int direction); // Execute hold increment/decrement actions
     void cross_changed_event(int pressed); // Handle Cross button for Laser 4 toggle
-    
-    // Send laser value update after setting new value (similar to sendMotorPos)
-    void sendLaserValue(int LASERid, int qid = 0);
 
 };
 

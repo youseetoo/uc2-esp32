@@ -27,11 +27,6 @@
 #ifdef MOTOR_CONTROLLER
 #include "../motor/FocusMotor.h"
 #include "../motor/MotorJsonParser.h"
-#endif
-// QidRegistry is used by the motor, laser, LED and galvo REMOTE paths to
-// emit {"qid":N,"state":"done"} acknowledgements consistent with the LOCAL
-// controllers. Include it whenever any of those controllers are present.
-#if defined(MOTOR_CONTROLLER) || defined(LASER_CONTROLLER) || defined(LED_CONTROLLER) || defined(GALVO_CONTROLLER)
 #include "../qid/QidRegistry.h"
 #endif
 #ifdef LASER_CONTROLLER
@@ -69,6 +64,7 @@
 #include "../joystick/JoystickRouter.h"
 #endif
 #include "cJsonTool.h"
+#include "../serial/Reply.h"
 
 #include "../state/State.h"
 
@@ -76,6 +72,13 @@
 static const char* TAG = "UC2_DR";
 
 static uint8_t extractRemoteNode(cJSON* doc);
+
+#ifdef CAN_CONTROLLER_CANOPEN
+// A command for a node: it took the values, or it did not answer.
+static cJSON* sentTo(uint8_t node, bool ok) {
+    return ok ? Reply::ok() : Reply::refuse(Reply::UNREACHABLE, "node %u did not answer", node);
+}
+#endif
 
 // ============================================================================
 // Route a task to the correct handler via the routing table
@@ -672,131 +675,52 @@ cJSON* DeviceRouter::handleMotorGet(cJSON* doc) {
 
 // ============================================================================
 // Laser act — routing-table dispatch
-// Mirrors the motor pattern: register the qid in QidRegistry on the master,
-// fire the SDO write, and immediately report the action done. We cannot wait
-// for a TPDO ack like the motor does because the laser has no
-// running->stopped transition mapped to a TPDO; the SDO server on the slave
-// updates OD_RAM.x2100_laser_pwm_value synchronously and the slave's
-// syncRpdoToModules_slave dispatches it to LaserController on the next 1ms
-// tick, so by the time the master returns the value is already (or about to
-// be) applied. A spurious SDO timeout on the master does NOT mean the slave
-// missed the write — the OD entry is updated as part of the SDO server state
-// machine before the response frame is sent.
+// REMOTE: the reply says whether the node confirmed the value. Without the
+// confirmation the light may still have changed: the node takes a value before
+// it answers.
 // ============================================================================
 cJSON* DeviceRouter::handleLaserAct(cJSON* doc) {
 #ifdef LASER_CONTROLLER
+    cJSON* idItem = cJSON_GetObjectItem(doc, "LASERid");
+    if (!cJSON_IsNumber(idItem)) return Reply::refuse(Reply::BAD_REQUEST, "no \"LASERid\"");
+    const int laserid = idItem->valueint;
+
     // Strobed sweep: {"task":"/laser_act","LASERid":4,"strobe":{"enable":1,"delayUs":1200,"widthUs":20}}
     // Routed like any laser command (LOCAL LaserStrobe / REMOTE SDO to the node).
     // On a board with an overdrive FET (LASER_0_STROBE) the node flashes the FET.
     cJSON* strobeItem = cJSON_GetObjectItem(doc, "strobe");
-    if (strobeItem && cJSON_IsObject(strobeItem)) {
-        cJSON* idItem = cJSON_GetObjectItem(doc, "LASERid");
-        cJSON* q = cJSON_GetObjectItem(doc, "qid");
-        const int strobeQid = (q && cJSON_IsNumber(q)) ? q->valueint : 0;
-        cJSON* resp = cJSON_CreateObject();
-        if (!idItem || !cJSON_IsNumber(idItem)) {
-            cJSON_AddNumberToObject(resp, "return", 0);
-            cJSON_AddStringToObject(resp, "error", "strobe needs LASERid");
-            cJSON_AddNumberToObject(resp, "qid", strobeQid);
-            return resp;
-        }
+    if (cJSON_IsObject(strobeItem)) {
         cJSON* en = cJSON_GetObjectItem(strobeItem, "enable");
-        cJSON* dl = cJSON_GetObjectItem(strobeItem, "delayUs");
-        cJSON* wd = cJSON_GetObjectItem(strobeItem, "widthUs");
         const bool enable = !en || (cJSON_IsNumber(en) ? en->valueint != 0 : cJSON_IsTrue(en));
-        const int delayUs = (dl && cJSON_IsNumber(dl)) ? std::max(0, dl->valueint) : 0;
-        const int widthUs = (wd && cJSON_IsNumber(wd)) ? std::max(1, wd->valueint) : 20;
+        const int delayUs = std::max(0, cJsonTool::getJsonInt(strobeItem, "delayUs"));
+        const int widthUs = cJsonTool::getJsonInt(strobeItem, "widthUs", 0);
         // Bench test: {"task":"/laser_act","LASERid":0,"strobe":{"test":10,"widthUs":10,"periodMs":100}}
         // n flashes, then the strobe is off again; node-side width/duty limits apply.
-        cJSON* tst = cJSON_GetObjectItem(strobeItem, "test");
-        cJSON* pm  = cJSON_GetObjectItem(strobeItem, "periodMs");
-        StrobeRoute::Result r = (tst && cJSON_IsNumber(tst))
-            ? StrobeRoute::test(idItem->valueint, (uint32_t)std::max(1, tst->valueint),
-                                (wd && cJSON_IsNumber(wd)) ? (uint32_t)widthUs : 10u,
-                                (pm && cJSON_IsNumber(pm)) ? (uint32_t)std::max(0, pm->valueint) : 100u)
-            : StrobeRoute::configure(idItem->valueint, enable, (uint32_t)delayUs, (uint32_t)widthUs);
+        const int flashes = cJsonTool::getJsonInt(strobeItem, "test", 0);
+        StrobeRoute::Result r = flashes > 0
+            ? StrobeRoute::test(laserid, (uint32_t)flashes, widthUs > 0 ? (uint32_t)widthUs : 10u,
+                                (uint32_t)std::max(0, cJsonTool::getJsonInt(strobeItem, "periodMs", 100)))
+            : StrobeRoute::configure(laserid, enable, (uint32_t)delayUs, widthUs > 0 ? (uint32_t)widthUs : 20u);
+        cJSON* resp = r.ok ? Reply::ok() : Reply::refuse(Reply::BAD_REQUEST, "%s", r.error ? r.error : "strobe refused");
         cJSON_AddItemToObject(resp, "strobe", StrobeRoute::toJson(r));
-        cJSON_AddNumberToObject(resp, "return", r.ok ? 1 : 0);
-        if (r.error) cJSON_AddStringToObject(resp, "error", r.error);
-        cJSON_AddNumberToObject(resp, "qid", strobeQid);
         return resp;
     }
 
-    cJSON* laserid_item = cJSON_GetObjectItem(doc, "LASERid");
-    cJSON* val_item     = cJSON_GetObjectItem(doc, "LASERval");
-    if (!laserid_item || !val_item) {
-        log_i("Laser act missing LASERid or LASERval");
-        return nullptr;
-    }
+    const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::LASER, (uint8_t)laserid);
+    if (!route || route->where == UC2::RouteEntry::OFF)
+        return Reply::refuse(Reply::BAD_REQUEST, "no laser %d", laserid);
+    if (route->where == UC2::RouteEntry::LOCAL)
+        return LaserController::act(doc); // PWM frequency/resolution, despeckle and servo too
 
-    int laserid = laserid_item->valueint;
-    int rawVal  = val_item->valueint;
-
-    // Extract qid (mirrors handleMotorAct). LOCAL path registers/reports the
-    // qid inside LaserController::setLaserVal already, so we only register on
-    // the REMOTE path here.
-    int laserQid = 0;
-    cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-    if (qidItem && cJSON_IsNumber(qidItem)) laserQid = qidItem->valueint;
-
-
-    const auto* route = UC2::RoutingTable::find(
-        UC2::RouteEntry::LASER, (uint8_t)laserid);
-    log_i("DeviceRouter handling laser_act for laser %d with value %d, route: %p", laserid, rawVal, route);
-    if (!route || route->where == UC2::RouteEntry::OFF) {
-        log_e("Laser %d has no route", laserid);
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        return resp;
-    }
-
-    bool ok = true;
-    if (route->where == UC2::RouteEntry::LOCAL) {
-        log_i("Routing laser_act to LOCAL laser %d with value %d", laserid, rawVal);
-        // Delegate to LaserController::act so we keep full feature parity:
-        // PWM frequency/resolution, despeckle, servo mode, qid registration.
-        // act() returns qid (>=0) and logs validation errors internally; we
-        // treat the call as successful from the router's perspective.
-        (void)LaserController::act(doc);
-    } else { // REMOTE
 #ifdef CAN_CONTROLLER_CANOPEN
-        uint16_t pwmVal = (uint16_t)std::min(std::max(rawVal, 0), 65535);
-        uint8_t  sub    = route->subAxis + 1;
-        log_i("Routing laser_act to REMOTE node 0x%02X subAxis %d (OD sub 0x%02X) for laser %d with value %u",
-              route->nodeId, route->subAxis, sub, laserid, (unsigned)pwmVal);
-
-        // Register the qid BEFORE dispatching, so a fast TPDO/ack path could
-        // report it back later if we ever add a laser status TPDO.
-        if (laserQid > 0) QidRegistry::registerQid(laserQid, 1);
-
-        bool sdoOk = CANopenModule::writeSDO_u16(route->nodeId, UC2_OD::LASER_PWM_VALUE, sub, pwmVal);
-        if (!sdoOk) {
-            // Match motor's severity (warn, not error). The OD value is
-            // updated by the SDO server before the response frame is sent,
-            // so a master-side timeout does NOT mean the slave missed it.
-            log_w("Laser SDO write timed out: node 0x%02X sub 0x%02X (best-effort delivered)",
-                  route->nodeId, sub);
-        }
-
-        // Acknowledge the qid immediately — there is no laser TPDO completion
-        // to wait for. Treat the dispatch as done so the master emits
-        // {"qid":N,"state":"done"} / {"qid":N,"success":1} just like motor.
-        if (laserQid > 0) QidRegistry::reportActionDone(laserQid);
-
-        // Always return success on the REMOTE path: the OD is updated as part
-        // of the SDO server transaction, and the slave's syncRpdoToModules
-        // will pick it up on the next tick. Reporting failure here caused the
-        // host to retry needlessly even though the laser had already changed.
-        ok = true;
+    cJSON* valItem = cJSON_GetObjectItem(doc, "LASERval");
+    if (!cJSON_IsNumber(valItem)) return Reply::refuse(Reply::BAD_REQUEST, "no \"LASERval\"");
+    const uint16_t pwm = (uint16_t)std::min(std::max(valItem->valueint, 0), 65535);
+    return sentTo(route->nodeId, CANopenModule::writeSDO_u16(route->nodeId, UC2_OD::LASER_PWM_VALUE,
+                                                             route->subAxis + 1, pwm));
 #else
-        ESP_LOGW(TAG, "REMOTE routing requires CANopen — laser %d ignored", laserid);
-        ok = false;
+    return Reply::refuse(Reply::BAD_REQUEST, "laser %d is on another board, and this one has no CAN bus", laserid);
 #endif
-    }
-
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
-    return resp;
 #else
     return nullptr;
 #endif
@@ -908,75 +832,39 @@ cJSON* DeviceRouter::handleHomeAct(cJSON* doc) {
 
 // ============================================================================
 // LED act — routing-table dispatch.
-// Mirrors motor/laser pattern: register qid in QidRegistry on REMOTE path and
-// report done immediately (no LED status TPDO is mapped, so we cannot wait
-// for an ack — the SDO server updates the slave OD synchronously).
-//
 // More than one LED board can sit on the bus. "node" names the one that is meant;
 // without it the command goes where ROUTE_LED points (the lamp):
 //   {"task":"/ledarr_act","led":{"action":"fill","r":80,"g":80,"b":80}}
 //   {"task":"/ledarr_act","node":31,"led":{"action":"fill","r":80,"g":80,"b":80}}
 // ============================================================================
-#ifdef LED_CONTROLLER
-// "node" is in the reply when the command named one. Masters older than this ignore
-// the key and switch the lamp: a host recognises them by the missing "node".
-static cJSON* ledReply(int result, int qid, uint8_t node) {
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "return", result);
-    if (qid != 0) cJSON_AddNumberToObject(resp, "qid", qid);
-    if (node > 0) cJSON_AddNumberToObject(resp, "node", node);
-    return resp;
-}
-#endif
-
 cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
 #ifdef LED_CONTROLLER
     log_i("Handling led_act via DeviceRouter");
     const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::LED, 0);
-    log_i("DeviceRouter found route for LED: %p", route);
-    // Extract qid up-front so both LOCAL and REMOTE paths can use it.
-    int ledQid = 0;
-    cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-    if (qidItem && cJSON_IsNumber(qidItem)) ledQid = qidItem->valueint;
 
-    // A named node goes past the routing table, on the master only. Any other board runs the
-    // command itself and replies with its own id.
+    // A named node goes past the routing table, on the master only. Any other board
+    // runs the command itself.
     const uint8_t namedNode     = extractRemoteNode(doc);
     const bool    forwardToNode = namedNode > 0 && runtimeConfig.isMaster();
-    const uint8_t replyNode     = (namedNode == 0 || forwardToNode) ? namedNode : runtimeConfig.canNodeId;
 
-    if (!forwardToNode && (!route || route->where == UC2::RouteEntry::OFF)) {
-        log_e("led 0 has no route");
-        return ledReply(0, ledQid, replyNode);
-    }
+    if (!forwardToNode && (!route || route->where == UC2::RouteEntry::OFF))
+        return Reply::refuse(Reply::BAD_REQUEST, "no LED array");
 
-    if (!forwardToNode && route->where == UC2::RouteEntry::LOCAL) {
-        // LedController::act returns int; wrap into JSON response
-        int result = LedController::act(doc);
-        log_i("Routing led_act to LOCAL LED controller, result: %d", result);
-        return ledReply(result, ledQid, replyNode);
-    }
-    else if (forwardToNode || route->where == UC2::RouteEntry::REMOTE) { // REMOTE
+    if (!forwardToNode && route->where == UC2::RouteEntry::LOCAL)
+        return LedController::act(doc);
+    else { // REMOTE
 #ifdef CAN_CONTROLLER_CANOPEN
         const uint8_t nodeId = forwardToNode ? namedNode : route->nodeId;
         log_i("Routing led_act to REMOTE node 0x%02X", nodeId);
         cJSON* led = cJSON_GetObjectItem(doc, "led");
-        if (!led) {
-            log_e("led_act missing 'led' object");
-            return ledReply(0, ledQid, replyNode);
-        }
+        if (!led) return Reply::refuse(Reply::BAD_REQUEST, "no \"led\"");
 
         if (pinConfig.HYBRID_LED_DUAL_OUTPUT && !forwardToNode){
             // also apply the settings to the led locally
-            int result = LedController::act(doc);
-            log_i("Routing led_act to LOCAL LED controller, result: %d", result);
+            cJSON_Delete(LedController::act(doc));
         }
 
         bool ok = true;
-        bool anySdoTimeout = false;
-
-        // Register the qid before issuing any SDO writes — see laser comment.
-        if (ledQid > 0) QidRegistry::registerQid(ledQid, 1);
 
         // Derive LED array mode from the high-level "action" field so the slave
         // can reconstruct the intended pattern.  The slave's setMode() maps:
@@ -1033,11 +921,7 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
             // "single" → write 5 bytes to LED_SINGLE_PIXEL (0x2211).
             if (jAction && strcasecmp(jAction->valuestring, "single") == 0) {
                 cJSON* jIdx = cJSON_GetObjectItem(led, "ledIndex");
-                if (!jIdx || !cJSON_IsNumber(jIdx)) {
-                    log_e("led_act single: missing ledIndex");
-                    if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-                    return ledReply(0, ledQid, replyNode);
-                }
+                if (!cJSON_IsNumber(jIdx)) return Reply::refuse(Reply::BAD_REQUEST, "\"single\" needs \"ledIndex\"");
                 uint16_t idx = (uint16_t)jIdx->valueint;
                 cJSON* sjr = cJSON_GetObjectItem(led, "r");
                 cJSON* sjg = cJSON_GetObjectItem(led, "g");
@@ -1050,10 +934,8 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
                     rr, gg, bb
                 };
                 log_i("Routing LED single pixel: idx=%u R:%u G:%u B:%u", idx, rr, gg, bb);
-                bool sok = CANopenModule::writeSDO(nodeId, UC2_OD::LED_SINGLE_PIXEL, 0,
-                                                   payload, sizeof(payload));
-                if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-                return ledReply(sok ? 1 : 0, ledQid, replyNode);
+                return sentTo(nodeId, CANopenModule::writeSDO(nodeId, UC2_OD::LED_SINGLE_PIXEL, 0,
+                                                              payload, sizeof(payload)));
             }
             // "circles" / "rings" → write 5 bytes to LED_SHAPE (0x2212).
             if (jAction && (strcasecmp(jAction->valuestring, "rings")   == 0 ||
@@ -1070,25 +952,17 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
                 uint8_t payload[5] = { shape, radius, rr, gg, bb };
                 log_i("Routing LED shape: %s radius=%u R:%u G:%u B:%u",
                       jAction->valuestring, radius, rr, gg, bb);
-                bool sok = CANopenModule::writeSDO(nodeId, UC2_OD::LED_SHAPE, 0,
-                                                   payload, sizeof(payload));
-                if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-                return ledReply(sok ? 1 : 0, ledQid, replyNode);
+                return sentTo(nodeId, CANopenModule::writeSDO(nodeId, UC2_OD::LED_SHAPE, 0,
+                                                              payload, sizeof(payload)));
             }
             // Any remaining unsupported action — refuse. That includes "status": as a
             // fill it would switch the light on in its last colour.
-            log_w("led_act: action '%s' not supported via REMOTE SDO routing. "
-                  "Send 'led_array' for arbitrary patterns.",
-                  (jAction && jAction->valuestring) ? jAction->valuestring : "?");
-            if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-            return ledReply(0, ledQid, replyNode);
+            return Reply::refuse(Reply::BAD_REQUEST, "\"%s\" does not work on an LED board of the CAN bus; send \"led_array\"",
+                                 jAction->valuestring);
         }
 
         log_i("Setting LED array mode to %u", ledMode);
-        if (!CANopenModule::writeSDO_u8(nodeId, UC2_OD::LED_ARRAY_MODE, 0, ledMode)) {
-            anySdoTimeout = true;
-            ok = false;
-        }
+        ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::LED_ARRAY_MODE, 0, ledMode);
 
         // Brightness — skip subsequent SDO writes once a write has failed,
         // so an unhealthy bus doesn't cost 250 ms per remaining field.
@@ -1096,7 +970,7 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
         if (ok && br && cJSON_IsNumber(br)) {
             uint8_t b = (uint8_t)br->valueint;
             log_i("Setting LED brightness to %u", b);
-            if (!CANopenModule::writeSDO_u8(nodeId, UC2_OD::LED_BRIGHTNESS, 0, b)) { anySdoTimeout = true; ok = false; }
+            ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::LED_BRIGHTNESS, 0, b);
         }
 
         // Uniform colour (r, g, b packed into u32)
@@ -1109,7 +983,7 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
             uint8_t bb = (jb && cJSON_IsNumber(jb)) ? (uint8_t)jb->valueint : 0;
             uint32_t colour = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | bb;
             log_i("Setting LED uniform colour to R:%u G:%u B:%u (0x%06X)", rr, gg, bb, colour);
-            if (!CANopenModule::writeSDO_u32(nodeId, UC2_OD::LED_UNIFORM_COLOUR, 0, colour)) { anySdoTimeout = true; ok = false; }
+            ok = CANopenModule::writeSDO_u32(nodeId, UC2_OD::LED_UNIFORM_COLOUR, 0, colour);
         }
 
         // Pattern
@@ -1117,13 +991,13 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
         if (ok && pat && cJSON_IsNumber(pat)) {
             uint8_t p = (uint8_t)pat->valueint;
             log_i("Setting LED pattern ID to %u", p);
-            if (!CANopenModule::writeSDO_u8(nodeId, UC2_OD::LED_PATTERN_ID, 0, p)) { anySdoTimeout = true; ok = false; }
+            ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::LED_PATTERN_ID, 0, p);
         }
         cJSON* patSpeed = cJSON_GetObjectItem(led, "patternSpeed");
         if (ok && patSpeed && cJSON_IsNumber(patSpeed)) {
             uint16_t s = (uint16_t)patSpeed->valueint;
             log_i("Setting LED pattern speed to %u", s);
-            if (!CANopenModule::writeSDO_u16(nodeId, UC2_OD::LED_PATTERN_SPEED, 0, s)) { anySdoTimeout = true; ok = false; }
+            ok = CANopenModule::writeSDO_u16(nodeId, UC2_OD::LED_PATTERN_SPEED, 0, s);
         }
 
         // Per-pixel array — SDO domain (segmented) transfer
@@ -1142,38 +1016,22 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
                         buf[i*3+1] = (pg && cJSON_IsNumber(pg)) ? (uint8_t)pg->valueint : 0;
                         buf[i*3+2] = (pb && cJSON_IsNumber(pb)) ? (uint8_t)pb->valueint : 0;
                     }
-                    bool domOk = CANopenModule::writeSDODomain(nodeId, UC2_OD::LED_PIXEL_DATA, 0,
-                                                                buf, n * 3);
-                    if (!domOk) {
-                        log_w("LED pixel SDO domain write timed out: node 0x%02X", nodeId);
-                        anySdoTimeout = true;
-                    }
+                    ok = CANopenModule::writeSDODomain(nodeId, UC2_OD::LED_PIXEL_DATA, 0, buf, n * 3);
                     free(buf);
                 } else {
-                    log_e("LED pixel array malloc failed (%d pixels)", n);
-                    ok = false;
+                    return Reply::refuse(Reply::BUSY, "no memory for %d pixels", n);
                 }
             }
         }
 
-        // Acknowledge qid like motor/laser. SDO timeouts are best-effort
-        // delivered (the OD is updated by the SDO server before the response
-        // frame is sent), so we report done regardless and the caller sees
-        // {"qid":N,"state":"done"} consistently.
-        if (anySdoTimeout) {
-            log_w("LED SDO write(s) timed out: node 0x%02X (best-effort delivered)", nodeId);
-        }
-        if (ledQid > 0) QidRegistry::reportActionDone(ledQid);
-        return ledReply(ok ? 1 : 0, ledQid, replyNode);
+        return sentTo(nodeId, ok);
 #else
-        ESP_LOGW(TAG, "LED remote routing requires CANopen");
-        return ledReply(0, ledQid, replyNode);
+        return Reply::refuse(Reply::BAD_REQUEST, "the LED array is on another board, and this one has no CAN bus");
 #endif
     }
 #else
     return nullptr;
 #endif
-    return nullptr;
 }
 
 // ============================================================================
@@ -1181,19 +1039,10 @@ cJSON* DeviceRouter::handleLedAct(cJSON* doc) {
 // ============================================================================
 cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
 #ifdef GALVO_CONTROLLER
-    // Echo the request qid on every response so the host's serial layer can
-    // match the reply to its command (missing qid => host times out, then
-    // returns an error string that the caller mistakes for a status dict).
-    int qid = cJsonTool::getJsonInt(doc, "qid");
     const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::GALVO, 0);
 
-    if (!route || route->where == UC2::RouteEntry::OFF) {
-        log_e("galvo 0 has no route");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        cJSON_AddNumberToObject(resp, "qid", qid);
-        return resp;
-    }
+    if (!route || route->where == UC2::RouteEntry::OFF)
+        return Reply::refuse(Reply::BAD_REQUEST, "no galvo");
 
     if (route->where == UC2::RouteEntry::LOCAL) {
         log_i("Routing galvo_act to LOCAL galvo controller");
@@ -1207,13 +1056,9 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
         // Check for stop command
         cJSON* stop_cmd = cJSON_GetObjectItem(doc, "stop");
         if (stop_cmd && cJSON_IsTrue(stop_cmd)) {
-            uint8_t cmd = GALVO_CMD_STOP;
             log_i("Issuing galvo stop command to node 0x%02X", nodeId);
-            ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_COMMAND_WORD, 0, cmd);
-            cJSON* resp = cJSON_CreateObject();
-            cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
-            cJSON_AddNumberToObject(resp, "qid", qid);
-            return resp;
+            return sentTo(nodeId, CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_COMMAND_WORD, 0,
+                                                             (uint8_t)GALVO_CMD_STOP));
         }
 
         // Circle (ring TIRF) — the 13 parameters into GALVO_CIRCLE (0x2611, centre
@@ -1226,25 +1071,18 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
                                                                      : GalvoCodes::API_BITS;
             CircleConfig circle;
             const char* why = nullptr;
-            cJSON* resp = cJSON_CreateObject();
-            if (!GalvoController::parseCircleJson(circle_obj, bits, circle, &why)) {
-                cJSON_AddNumberToObject(resp, "return", 0);
-                cJSON_AddStringToObject(resp, "error", why ? why : "Invalid circle");
-                cJSON_AddNumberToObject(resp, "qid", qid);
-                return resp;
-            }
+            if (!GalvoController::parseCircleJson(circle_obj, bits, circle, &why))
+                return Reply::refuse(Reply::BAD_REQUEST, "%s", why ? why : "invalid circle");
             int32_t subs[GalvoCircleSub::COUNT];
             GalvoController::circleToCan(circle, bits, subs);
             for (uint8_t s = 1; s <= GalvoCircleSub::COUNT; ++s)
                 ok = CANopenModule::writeSDO_i32(nodeId, UC2_OD::GALVO_CIRCLE, s, subs[s - 1]) && ok;
             ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_COMMAND_WORD, 0,
                                             (uint8_t)GALVO_CMD_CIRCLE) && ok;
-            if (!ok) log_w("Galvo circle SDO write timed out: node 0x%02X (best-effort)", nodeId);
             log_i("Galvo circle sent to node 0x%02X: r (%u, %u), %u points, %lu us/turn",
                   nodeId, circle.rx, circle.ry, circle.points, (unsigned long)circle.period_us);
-            cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
+            cJSON* resp = sentTo(nodeId, ok);
             cJSON_AddItemToObject(resp, "circle", GalvoController::circleToJson(circle, bits, bits));
-            cJSON_AddNumberToObject(resp, "qid", qid);
             return resp;
         }
 
@@ -1254,13 +1092,8 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
         cJSON* points_arr = cJSON_GetObjectItem(doc, "points");
         if (points_arr && cJSON_IsArray(points_arr)) {
             int n = cJSON_GetArraySize(points_arr);
-            if (n <= 0 || n > SCANNER_MAX_ARBITRARY_POINTS) {
-                cJSON* resp = cJSON_CreateObject();
-                cJSON_AddNumberToObject(resp, "return", 0);
-                cJSON_AddStringToObject(resp, "error", "Invalid point count (1-256)");
-                cJSON_AddNumberToObject(resp, "qid", qid);
-                return resp;
-            }
+            if (n <= 0 || n > SCANNER_MAX_ARBITRARY_POINTS)
+                return Reply::refuse(Reply::BAD_REQUEST, "%d points, 1 to %d are possible", n, SCANNER_MAX_ARBITRARY_POINTS);
 
             // Optional laser_trigger string -> TriggerMode enum (default AUTO=0)
             uint8_t trigMode = 0;
@@ -1274,13 +1107,7 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
 
             size_t bufLen = sizeof(GalvoPointsHeader) + (size_t)n * sizeof(ArbitraryScanPoint);
             uint8_t* buf = (uint8_t*)malloc(bufLen);
-            if (!buf) {
-                cJSON* resp = cJSON_CreateObject();
-                cJSON_AddNumberToObject(resp, "return", 0);
-                cJSON_AddStringToObject(resp, "error", "malloc failed");
-                cJSON_AddNumberToObject(resp, "qid", qid);
-                return resp;
-            }
+            if (!buf) return Reply::refuse(Reply::BUSY, "no memory for %d points", n);
             GalvoPointsHeader hdr;
             hdr.trigger_mode = trigMode;
             hdr.point_count = (uint16_t)n;
@@ -1304,23 +1131,15 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
             }
             if (!valid) {
                 free(buf);
-                cJSON* resp = cJSON_CreateObject();
-                cJSON_AddNumberToObject(resp, "return", 0);
-                cJSON_AddStringToObject(resp, "error", "Invalid point (missing x/y/dwell_us or out of range)");
-                cJSON_AddNumberToObject(resp, "qid", qid);
-                return resp;
+                return Reply::refuse(Reply::BAD_REQUEST, "a point without x, y or dwell_us, or outside 0 to 4095");
             }
 
             log_i("Sending %d galvo points to node 0x%02X (%u bytes, trig=%u)",
                   n, nodeId, (unsigned)bufLen, (unsigned)trigMode);
-            bool domOk = CANopenModule::writeSDODomain(nodeId, UC2_OD::GALVO_POINTS_DATA, 0, buf, bufLen);
+            ok = CANopenModule::writeSDODomain(nodeId, UC2_OD::GALVO_POINTS_DATA, 0, buf, bufLen);
             free(buf);
-            if (!domOk) log_w("Galvo points SDO domain write timed out: node 0x%02X (best-effort)", nodeId);
-
-            cJSON* resp = cJSON_CreateObject();
-            cJSON_AddNumberToObject(resp, "return", domOk ? 1 : 0);
+            cJSON* resp = sentTo(nodeId, ok);
             cJSON_AddNumberToObject(resp, "point_count", n);
-            cJSON_AddNumberToObject(resp, "qid", qid);
             return resp;
         }
 
@@ -1386,19 +1205,8 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
             }
 
             // Issue raster scan command
-            uint8_t cmd = GALVO_CMD_RASTER;
-            ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_COMMAND_WORD, 0, cmd) && ok;
-            // TODO: galvo should follow the motor pattern — register qid here
-            // and wire syncRpdoToModules_master to call QidRegistry::reportActionDone
-            // on a GALVO_STATUS_WORD running->stopped transition. The slave already
-            // pushes OD_RAM.x2603_galvo_status_word via syncModulesToTpdo, but the
-            // master side currently ignores it.
-            if (!ok) log_w("Galvo SDO write timed out: node 0x%02X (best-effort delivered)", nodeId);
-
-            cJSON* resp = cJSON_CreateObject();
-            cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
-            cJSON_AddNumberToObject(resp, "qid", qid);
-            return resp;
+            ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_COMMAND_WORD, 0, (uint8_t)GALVO_CMD_RASTER) && ok;
+            return sentTo(nodeId, ok);
         }
 
         // Direct X/Y positioning
@@ -1420,17 +1228,9 @@ cJSON* DeviceRouter::handleGalvoAct(cJSON* doc) {
                 ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::GALVO_COMMAND_WORD, 0, cmd) && ok;
             }
         }
-
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
-        cJSON_AddNumberToObject(resp, "qid", qid);
-        return resp;
+        return sentTo(nodeId, ok);
 #else
-        ESP_LOGW(TAG, "Galvo remote routing requires CANopen");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        cJSON_AddNumberToObject(resp, "qid", qid);
-        return resp;
+        return Reply::refuse(Reply::BAD_REQUEST, "the galvo is on another board, and this one has no CAN bus");
 #endif
     }
 #else
@@ -1455,12 +1255,9 @@ cJSON* DeviceRouter::handleTmcAct(cJSON* doc) {
     // Default to local when no route is configured (single-board builds).
     bool isRemote = (route && route->where == UC2::RouteEntry::REMOTE);
 
-    if (!isRemote) {
-        int result = TMCController::act(doc);
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", result);
-        return resp;
-    }
+    if (!isRemote)
+        return TMCController::act(doc) < 0
+            ? Reply::refuse(Reply::BAD_REQUEST, "the driver values do not fit") : Reply::ok();
 
 #ifdef CAN_CONTROLLER_CANOPEN
     uint8_t nodeId = route->nodeId;
@@ -1485,16 +1282,9 @@ cJSON* DeviceRouter::handleTmcAct(cJSON* doc) {
     if (v > 0) ok = CANopenModule::writeSDO_u8 (nodeId, UC2_OD::TMC_BLANK_TIME,           sub, (uint8_t)v)  && ok;
     v = cJsonTool::getJsonInt(doc, "toff");
     if (v > 0) ok = CANopenModule::writeSDO_u8 (nodeId, UC2_OD::TMC_TOFF,                 sub, (uint8_t)v)  && ok;
-
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
-    return resp;
+    return sentTo(nodeId, ok);
 #else
-    log_w("REMOTE TMC routing requires CANopen — falling back to local");
-    int result = TMCController::act(doc);
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "return", result);
-    return resp;
+    return Reply::refuse(Reply::BAD_REQUEST, "axis %d is on another board, and this one has no CAN bus", axis);
 #endif
 #else
     return nullptr;
@@ -1552,17 +1342,10 @@ cJSON* DeviceRouter::handleLaserGet(cJSON* doc) {
 // ============================================================================
 cJSON* DeviceRouter::handleHomeGet(cJSON* doc) {
 #ifdef HOME_MOTOR
-    // PR-7.8 Issue 7: warn if any homing axis is REMOTE.
     for (uint8_t ax = 0; ax < 4; ++ax) {
         const auto* r = UC2::RoutingTable::find(UC2::RouteEntry::HOME, ax);
-        if (r && r->where == UC2::RouteEntry::REMOTE) {
-            log_w("home_get: axis %u is REMOTE — get over CAN not implemented yet", ax);
-            cJSON* resp = cJSON_CreateObject();
-            cJSON_AddNumberToObject(resp, "return", 0);
-            cJSON_AddStringToObject(resp, "error",
-                "device is on remote node — get not implemented over CAN yet");
-            return resp;
-        }
+        if (r && r->where == UC2::RouteEntry::REMOTE)
+            return Reply::refuse(Reply::BAD_REQUEST, "axis %u is on another board; ask motor_get", ax);
     }
     return HomeMotor::get(doc);
 #else
@@ -1575,16 +1358,9 @@ cJSON* DeviceRouter::handleHomeGet(cJSON* doc) {
 // ============================================================================
 cJSON* DeviceRouter::handleLedGet(cJSON* doc) {
 #ifdef LED_CONTROLLER
-    // PR-7.8 Issue 7: warn if LED array is REMOTE.
     const auto* r = UC2::RoutingTable::find(UC2::RouteEntry::LED, 0);
-    if (r && r->where == UC2::RouteEntry::REMOTE) {
-        log_w("led_get: LED array is REMOTE — get over CAN not implemented yet");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        cJSON_AddStringToObject(resp, "error",
-            "device is on remote node — get not implemented over CAN yet");
-        return resp;
-    }
+    if (r && r->where == UC2::RouteEntry::REMOTE)
+        return Reply::refuse(Reply::BAD_REQUEST, "the LED array is on another board, which cannot be read");
     return LedController::get(doc);
 #else
     return nullptr;
@@ -1596,35 +1372,27 @@ cJSON* DeviceRouter::handleLedGet(cJSON* doc) {
 // ============================================================================
 cJSON* DeviceRouter::handleGalvoGet(cJSON* doc) {
 #ifdef GALVO_CONTROLLER
-    // Echo qid so the host serial layer can match this reply (see handleGalvoAct).
-    int qid = cJsonTool::getJsonInt(doc, "qid");
     const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::GALVO, 0);
 
-    if (!route || route->where == UC2::RouteEntry::OFF) {
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        cJSON_AddNumberToObject(resp, "qid", qid);
-        return resp;
-    }
+    if (!route || route->where == UC2::RouteEntry::OFF)
+        return Reply::refuse(Reply::BAD_REQUEST, "no galvo");
 
     if (route->where == UC2::RouteEntry::LOCAL) {
         return GalvoController::get(doc);
     } else { // REMOTE — read galvo status via SDO
 #ifdef CAN_CONTROLLER_CANOPEN
         uint8_t nodeId = route->nodeId;
-        cJSON* resp = cJSON_CreateObject();
 
         // Read status word
         uint8_t statusWord = 0;
         size_t readSize = 0;
-        if (CANopenModule::readSDO(nodeId, UC2_OD::GALVO_STATUS_WORD, 0,
-                                   &statusWord, sizeof(statusWord), &readSize)) {
-            cJSON_AddBoolToObject(resp, "running", (statusWord & 0x01) != 0);
-            cJSON_AddBoolToObject(resp, "scanActive", (statusWord & 0x02) != 0);
-            cJSON_AddBoolToObject(resp, "scanComplete", (statusWord & 0x04) != 0);
-        } else {
-            cJSON_AddBoolToObject(resp, "running", false);
-        }
+        if (!CANopenModule::readSDO(nodeId, UC2_OD::GALVO_STATUS_WORD, 0,
+                                    &statusWord, sizeof(statusWord), &readSize))
+            return sentTo(nodeId, false);
+        cJSON* resp = Reply::ok();
+        cJSON_AddBoolToObject(resp, "running", (statusWord & 0x01) != 0);
+        cJSON_AddBoolToObject(resp, "scanActive", (statusWord & 0x02) != 0);
+        cJSON_AddBoolToObject(resp, "scanComplete", (statusWord & 0x04) != 0);
 
         // Read actual position
         int32_t posX = 0, posY = 0;
@@ -1636,16 +1404,9 @@ cJSON* DeviceRouter::handleGalvoGet(cJSON* doc) {
                                    (uint8_t*)&posY, sizeof(posY), &readSize)) {
             cJSON_AddNumberToObject(resp, "y", posY);
         }
-
-        cJSON_AddNumberToObject(resp, "return", 1);
-        cJSON_AddNumberToObject(resp, "qid", qid);
         return resp;
 #else
-        ESP_LOGW(TAG, "Galvo remote get requires CANopen");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", 0);
-        cJSON_AddNumberToObject(resp, "qid", qid);
-        return resp;
+        return Reply::refuse(Reply::BAD_REQUEST, "the galvo is on another board, and this one has no CAN bus");
 #endif
     }
 #else
@@ -1665,27 +1426,6 @@ cJSON* DeviceRouter::handleTmcGet(cJSON* doc) {
 }
 
 // ============================================================================
-// State get — read uptime from slave UC2 OD (x2503 = uptime_seconds, VAR)
-// ============================================================================
-#ifdef CAN_CONTROLLER_CANOPEN
-cJSON* DeviceRouter::handleStateGet(uint8_t nodeId) {
-    cJSON* resp = cJSON_CreateObject();
-
-    uint32_t uptime = 0;
-    size_t readSize = 0;
-    if (CANopenModule::readSDO(nodeId, UC2_OD::UPTIME_SECONDS, 0x00,
-                               (uint8_t*)&uptime, 4, &readSize)) {
-        cJSON_AddNumberToObject(resp, "uptime", uptime);
-        cJSON_AddNumberToObject(resp, "online", 1);
-    } else {
-        cJSON_AddNumberToObject(resp, "online", 0);
-    }
-
-    return resp;
-}
-#endif // CAN_CONTROLLER_CANOPEN
-
-// ============================================================================
 // State act — routes restart/reboot to a remote node when "nodeId" is given,
 // otherwise delegates to the local State::act handler.
 // JSON shape examples:
@@ -1703,18 +1443,10 @@ cJSON* DeviceRouter::handleStateAct(cJSON* doc) {
     if (nodeItem && cJSON_IsNumber(nodeItem) && wantRestart) {
         uint8_t nodeId = (uint8_t)nodeItem->valueint;
         log_w("state_act restart -> remote node 0x%02X via SDO", nodeId);
-        bool ok = CANopenModule::writeSDO_u8(nodeId, UC2_OD::REBOOT_COMMAND, 0x00, 1);
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "return", ok ? 1 : 0);
-        cJSON_AddNumberToObject(resp, "nodeId", nodeId);
-        return resp;
+        return sentTo(nodeId, CANopenModule::writeSDO_u8(nodeId, UC2_OD::REBOOT_COMMAND, 0x00, 1));
     }
 #endif
-    // Local handling — State::act will perform ESP.restart() or other ops
-    int rc = State::act(doc);
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "return", rc);
-    return resp;
+    return State::act(doc);
 }
 
 #if defined(CAN_CONTROLLER_CANOPEN) && !defined(CANOPEN_OTA_NO_SENDER)
@@ -1728,15 +1460,19 @@ cJSON* DeviceRouter::handleStateAct(cJSON* doc) {
 // will divert raw Serial bytes into the receive buffer until the full
 // firmware payload arrives.
 // ============================================================================
+static cJSON* otaError(const char* error) {
+    cJSON* resp = cJSON_CreateObject();
+    cJSON_AddStringToObject(resp, "ota_status", "error");
+    cJSON_AddStringToObject(resp, "error", error);
+    return resp;
+}
+
 cJSON* DeviceRouter::handleOtaStart(cJSON* doc) {
     cJSON* otaObj = cJSON_GetObjectItem(doc, "ota");
     log_i("handleOtaStart: found ota object: %p", otaObj);
     if (!otaObj) {
         log_e("ota_start missing 'ota' object");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "ota_status", "error");
-        cJSON_AddStringToObject(resp, "error", "missing_ota_object");
-        return resp;
+        return otaError("missing_ota_object");
     }
 
     cJSON* nodeIdItem = cJSON_GetObjectItem(otaObj, "nodeId");
@@ -1744,20 +1480,14 @@ cJSON* DeviceRouter::handleOtaStart(cJSON* doc) {
     if (!nodeIdItem || !cJSON_IsNumber(nodeIdItem) ||
         !sizeItem   || !cJSON_IsNumber(sizeItem)) {
         log_e("ota_start missing/invalid 'nodeId' or 'size' in ota object");
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "ota_status", "error");
-        cJSON_AddStringToObject(resp, "error", "missing_nodeId_or_size");
-        return resp;
+        return otaError("missing_nodeId_or_size");
     }
 
     // nodeId: must be a valid CANopen node ID (1..127)
     int nodeIdRaw = nodeIdItem->valueint;
     if (nodeIdRaw < 1 || nodeIdRaw > 127) {
         log_e("ota_start nodeId out of range (1..127): %d", nodeIdRaw);
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "ota_status", "error");
-        cJSON_AddStringToObject(resp, "error", "invalid_nodeId");
-        return resp;
+        return otaError("invalid_nodeId");
     }
     else{
         log_i("ota_start nodeId: %d", nodeIdRaw);
@@ -1770,10 +1500,7 @@ cJSON* DeviceRouter::handleOtaStart(cJSON* doc) {
     double sizeD = cJSON_IsNumber(sizeItem) ? sizeItem->valuedouble : 0.0;
     if (sizeD <= 0.0 || sizeD > (double)UINT32_MAX) {
         log_e("ota_start size out of range: %f", sizeD);
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "ota_status", "error");
-        cJSON_AddStringToObject(resp, "error", "invalid_size");
-        return resp;
+        return otaError("invalid_size");
     }
     uint32_t size = (uint32_t)sizeD;
 
@@ -1841,44 +1568,25 @@ cJSON* DeviceRouter::handleDigitalOutAct(cJSON* doc) {
     // REMOTE path: explicit "node" key on a master forces SDO forwarding.
     if (runtimeConfig.isMaster() && node > 0) {
         log_i("DR digitalout_act REMOTE  node=%u id=%d val=%d", node, id, val);
-        bool ok = CANopenModule_setRemoteGpio(node, (uint8_t)id, val);
-        if (!ok) {
-            log_w("DR digitalout_act REMOTE  node=%u id=%d val=%d -> SDO FAIL",
-                  node, id, val);
-        }
-        cJSON* resp = cJSON_CreateObject();
+        cJSON* resp = sentTo(node, CANopenModule_setRemoteGpio(node, (uint8_t)id, val));
         cJSON_AddNumberToObject(resp, "node", node);
         cJSON_AddNumberToObject(resp, "digitaloutid", id);
         cJSON_AddNumberToObject(resp, "digitaloutval", val);
-        cJSON_AddBoolToObject(resp, "ok", ok);
-        cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-        if (qidItem && cJSON_IsNumber(qidItem))
-            cJSON_AddNumberToObject(resp, "qid", qidItem->valueint);
         return resp;
     }
 #endif
 
-    // LOCAL path: delegate to the controller. DigitalOutController::act
-    // returns an int (the qid), not cJSON — wrap it into a small response so
-    // callers still see {"qid":..., "ok":true} like the routed paths.
 #ifdef DIGITAL_OUT_CONTROLLER
     if (runtimeConfig.digitalOut) {
         log_i("DR digitalout_act LOCAL  id=%d val=%d", id, val);
-        int retQid = DigitalOutController::act(doc);
-        cJSON* resp = cJSON_CreateObject();
+        DigitalOutController::act(doc);
+        cJSON* resp = Reply::ok();
         cJSON_AddNumberToObject(resp, "digitaloutid", id);
         cJSON_AddNumberToObject(resp, "digitaloutval", val);
-        cJSON_AddNumberToObject(resp, "qid", retQid);
-        cJSON_AddBoolToObject(resp, "ok", true);
         return resp;
     }
 #endif
-    log_w("DR digitalout_act: no LOCAL path (DIGITAL_OUT_CONTROLLER off) and no \"node\" routed");
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddStringToObject(resp, "error", "digitalout not available locally and no remote node specified");
-    cJSON_AddNumberToObject(resp, "digitaloutid", id);
-    cJSON_AddNumberToObject(resp, "digitaloutval", val);
-    return resp;
+    return Reply::refuse(Reply::BAD_REQUEST, "this board has no digital outputs; name the \"node\" that has them");
 }
 
 cJSON* DeviceRouter::handleDigitalOutGet(cJSON* doc) {
@@ -1889,9 +1597,7 @@ cJSON* DeviceRouter::handleDigitalOutGet(cJSON* doc) {
     if (runtimeConfig.digitalOut)
         return DigitalOutController::get(doc);
 #endif
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddStringToObject(resp, "error", "digitalout_get not available locally");
-    return resp;
+    return Reply::refuse(Reply::BAD_REQUEST, "this board has no digital outputs");
 }
 
 // ============================================================================
@@ -1910,6 +1616,12 @@ static uint8_t resolveGpioNode(cJSON* doc) {
     return 0;
 }
 
+#if defined(CAN_CONTROLLER_CANOPEN) && !(defined(GPIO_CAN_SLAVE_CONTROLLER) && defined(I2C_BRIDGE_CONTROLLER))
+static cJSON* noGpioNode() {
+    return Reply::refuse(Reply::BAD_REQUEST, "this setup has no GPIO board; name the \"node\"");
+}
+#endif
+
 cJSON* DeviceRouter::handleGpioAct(cJSON* doc) {
 #ifdef GPIO_CAN_SLAVE_CONTROLLER
     // GPIO slave: apply locally.
@@ -1918,12 +1630,7 @@ cJSON* DeviceRouter::handleGpioAct(cJSON* doc) {
 #elif defined(CAN_CONTROLLER_CANOPEN)
     if (!runtimeConfig.isMaster()) return nullptr;
     uint8_t node = resolveGpioNode(doc);
-    if (node == 0) {
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "error",
-            "no GPIO slave node configured (MASTER_GPIO_SLAVE_NODE_ID) and no \"node\" given");
-        return resp;
-    }
+    if (node == 0) return noGpioNode();
 
     bool allOk = true;
     cJSON* resp = cJSON_CreateObject();
@@ -1957,7 +1664,7 @@ cJSON* DeviceRouter::handleGpioAct(cJSON* doc) {
     if (cal && cJSON_IsNumber(cal) && cal->valueint != 0) {
         bool ok = CANopenModule::writeSDO_u8(node, UC2_OD::COLLISION_COMMAND, 0, 1);
         log_i("DR gpio_act node=%u calibrate -> %s", node, ok ? "ok" : "FAIL");
-        cJSON_AddBoolToObject(resp, "calibrate", ok);
+        cJSON_AddNumberToObject(resp, "calibrate", 1);
         allOk &= ok;
     }
     // "mode": "auto"|"manual" or 0|1 — write OD 0x2335 (slave picks up the change)
@@ -1976,11 +1683,9 @@ cJSON* DeviceRouter::handleGpioAct(cJSON* doc) {
         }
     }
 
-    cJSON_AddBoolToObject(resp, "ok", allOk);
-    cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-    if (qidItem && cJSON_IsNumber(qidItem))
-        cJSON_AddNumberToObject(resp, "qid", qidItem->valueint);
-    return resp;
+    if (allOk) return resp;
+    cJSON_Delete(resp);
+    return sentTo(node, false);
 #else
     return nullptr;
 #endif
@@ -1992,12 +1697,7 @@ cJSON* DeviceRouter::handleGpioGet(cJSON* doc) {
 #elif defined(CAN_CONTROLLER_CANOPEN)
     if (!runtimeConfig.isMaster()) return nullptr;
     uint8_t node = resolveGpioNode(doc);
-    if (node == 0) {
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "error",
-            "no GPIO slave node configured (MASTER_GPIO_SLAVE_NODE_ID) and no \"node\" given");
-        return resp;
-    }
+    if (node == 0) return noGpioNode();
 
     auto readU16 = [&](uint16_t idx, uint8_t sub, uint16_t& out) -> bool {
         uint8_t buf[2] = {0, 0}; size_t got = 0;
@@ -2022,6 +1722,7 @@ cJSON* DeviceRouter::handleGpioGet(cJSON* doc) {
     ok &= readU8 (UC2_OD::COLLISION_MODE,        0, mode);
     ok &= readU16(UC2_OD::COLLISION_SIGMA,       0, sigma);
     ok &= readU8 (UC2_OD::DIGITAL_INPUT_STATE,   4, flags);
+    if (!ok) return sentTo(node, false);
 
     // In AUTO the reported "mean" IS the adaptive baseline; deviation is
     // |filtered - baseline|. Compute it here for display (the slave's own
@@ -2030,8 +1731,8 @@ cJSON* DeviceRouter::handleGpioGet(cJSON* doc) {
     uint16_t deviation = (filtered > baseline) ? (filtered - baseline)
                                                : (baseline - filtered);
 
-    log_i("DR gpio_get node=%u ok=%d mode=%u mean=%u sigma=%u dev=%u ref=%u thr=%u flags=0x%02X",
-          node, ok, (unsigned)mode, (unsigned)mean, (unsigned)sigma,
+    log_i("DR gpio_get node=%u mode=%u mean=%u sigma=%u dev=%u ref=%u thr=%u flags=0x%02X",
+          node, (unsigned)mode, (unsigned)mean, (unsigned)sigma,
           (unsigned)deviation, (unsigned)reference, (unsigned)threshold, (unsigned)flags);
 
     cJSON* resp = cJSON_CreateObject();
@@ -2051,10 +1752,6 @@ cJSON* DeviceRouter::handleGpioGet(cJSON* doc) {
         cJSON_AddNumberToObject(g, "trip",        (flags & 0x01) ? 1 : 0);
         cJSON_AddNumberToObject(g, "estop",       (flags & 0x02) ? 1 : 0);
     }
-    cJSON_AddBoolToObject(resp, "ok", ok);
-    cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-    if (qidItem && cJSON_IsNumber(qidItem))
-        cJSON_AddNumberToObject(resp, "qid", qidItem->valueint);
     return resp;
 #else
     return nullptr;
@@ -2113,27 +1810,38 @@ static bool parseI2cRequest(cJSON* doc, uint8_t& addr, uint8_t& flags,
     return true;
 }
 
-static void addI2cResponse(cJSON* resp, uint8_t status, const uint8_t* data,
-                           uint8_t len, cJSON* doc) {
+// status 2 = done; anything else says what the chip on the I2C bus did not do.
+static void addI2cResponse(cJSON* resp, uint8_t status, const uint8_t* data, uint8_t len) {
     cJSON_AddNumberToObject(resp, "status", status);
-    cJSON_AddBoolToObject(resp, "ok", status == 0x02);
     cJSON* arr = cJSON_AddArrayToObject(resp, "data");
     if (arr) for (uint8_t i = 0; i < len; i++)
         cJSON_AddItemToArray(arr, cJSON_CreateNumber(data[i]));
-    cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-    if (qidItem && cJSON_IsNumber(qidItem))
-        cJSON_AddNumberToObject(resp, "qid", qidItem->valueint);
 }
+
+#if defined(CAN_CONTROLLER_CANOPEN) && !defined(I2C_BRIDGE_CONTROLLER)
+// What the node read last
+static cJSON* i2cResult(uint8_t node) {
+    uint8_t status = 0, respLen = 0; size_t got = 0;
+    uint8_t data[I2C_MAX_READ] = {0};
+    bool ok = CANopenModule::readSDO(node, UC2_OD::I2C_STATUS,   0, &status,  sizeof(status),  &got)
+           && CANopenModule::readSDO(node, UC2_OD::I2C_RESP_LEN, 0, &respLen, sizeof(respLen), &got);
+    if (respLen > sizeof(data)) respLen = sizeof(data);
+    if (ok && respLen > 0)
+        ok = CANopenModule::readSDO(node, UC2_OD::I2C_RESPONSE, 0, data, sizeof(data), &got);
+    if (!ok) return sentTo(node, false);
+    cJSON* resp = Reply::ok();
+    cJSON_AddNumberToObject(resp, "node", node);
+    addI2cResponse(resp, status, data, respLen);
+    return resp;
+}
+#endif
 
 cJSON* DeviceRouter::handleI2cAct(cJSON* doc) {
     uint8_t addr = 0, flags = 0, rdLen = 0, wrLen = 0, delayMs = 0;
     uint8_t wr[I2C_MAX_WRITE];
     const char* err = nullptr;
-    if (!parseI2cRequest(doc, addr, flags, rdLen, wr, wrLen, delayMs, &err)) {
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "error", err ? err : "bad request");
-        return resp;
-    }
+    if (!parseI2cRequest(doc, addr, flags, rdLen, wr, wrLen, delayMs, &err))
+        return Reply::refuse(Reply::BAD_REQUEST, "%s", err);
 
 #ifdef I2C_BRIDGE_CONTROLLER
     // GPIO slave: run the transaction locally (synchronous).
@@ -2141,17 +1849,12 @@ cJSON* DeviceRouter::handleI2cAct(cJSON* doc) {
     uint8_t status = I2cBridge::execute(addr, flags, rdLen, wr, wrLen, delayMs,
                                         data, sizeof(data), &got);
     cJSON* resp = cJSON_CreateObject();
-    addI2cResponse(resp, status, data, got, doc);
+    addI2cResponse(resp, status, data, got);
     return resp;
 #elif defined(CAN_CONTROLLER_CANOPEN)
     if (!runtimeConfig.isMaster()) return nullptr;
     uint8_t node = resolveGpioNode(doc);
-    if (node == 0) {
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "error",
-            "no GPIO slave node configured (MASTER_GPIO_SLAVE_NODE_ID) and no \"node\" given");
-        return resp;
-    }
+    if (node == 0) return noGpioNode();
 
     // Command blob: [addr, flags, rdLen, wrLen, delayMs, wr...]. Sent full-
     // length (zero-padded) so the write matches the 0x2350 OD entry size.
@@ -2161,12 +1864,7 @@ cJSON* DeviceRouter::handleI2cAct(cJSON* doc) {
 
     bool ok = CANopenModule::writeSDODomain(node, UC2_OD::I2C_COMMAND, 0, cmd, sizeof(cmd));
     if (ok) ok = CANopenModule::writeSDO_u8(node, UC2_OD::I2C_TRIGGER, 0, 1);
-    if (!ok) {
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddNumberToObject(resp, "node", node);
-        cJSON_AddStringToObject(resp, "error", "SDO write to I2C bridge failed");
-        return resp;
-    }
+    if (!ok) return sentTo(node, false);
 
     // Poll the trigger back to 0 (the slave releases it when done).
     uint32_t budgetMs = 300 + (uint32_t)delayMs;
@@ -2180,25 +1878,9 @@ cJSON* DeviceRouter::handleI2cAct(cJSON* doc) {
         if (trig == 0) break;
     }
 
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "node", node);
-    if (trig != 0) {
-        cJSON_AddStringToObject(resp, "error", "I2C bridge timeout");
-        cJSON* qidItem = cJSON_GetObjectItem(doc, "qid");
-        if (qidItem && cJSON_IsNumber(qidItem))
-            cJSON_AddNumberToObject(resp, "qid", qidItem->valueint);
-        return resp;
-    }
-
-    uint8_t status = 0, respLen = 0; size_t got = 0;
-    CANopenModule::readSDO(node, UC2_OD::I2C_STATUS,   0, &status,  sizeof(status),  &got);
-    CANopenModule::readSDO(node, UC2_OD::I2C_RESP_LEN, 0, &respLen, sizeof(respLen), &got);
-    uint8_t data[I2C_MAX_READ] = {0};
-    if (respLen > sizeof(data)) respLen = sizeof(data);
-    if (respLen > 0)
-        CANopenModule::readSDO(node, UC2_OD::I2C_RESPONSE, 0, data, sizeof(data), &got);
-    addI2cResponse(resp, status, data, respLen, doc);
-    return resp;
+    if (trig != 0)
+        return Reply::refuse(Reply::UNREACHABLE, "node %u did not finish on its I2C bus in %u ms", node, (unsigned)budgetMs);
+    return i2cResult(node);
 #else
     return nullptr;
 #endif
@@ -2209,28 +1891,10 @@ cJSON* DeviceRouter::handleI2cGet(cJSON* doc) {
 #if defined(CAN_CONTROLLER_CANOPEN) && !defined(I2C_BRIDGE_CONTROLLER)
     if (!runtimeConfig.isMaster()) return nullptr;
     uint8_t node = resolveGpioNode(doc);
-    if (node == 0) {
-        cJSON* resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "error", "no GPIO slave node configured");
-        return resp;
-    }
-    uint8_t status = 0, respLen = 0; size_t got = 0;
-    CANopenModule::readSDO(node, UC2_OD::I2C_STATUS,   0, &status,  sizeof(status),  &got);
-    CANopenModule::readSDO(node, UC2_OD::I2C_RESP_LEN, 0, &respLen, sizeof(respLen), &got);
-    uint8_t data[I2C_MAX_READ] = {0};
-    if (respLen > sizeof(data)) respLen = sizeof(data);
-    if (respLen > 0)
-        CANopenModule::readSDO(node, UC2_OD::I2C_RESPONSE, 0, data, sizeof(data), &got);
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "node", node);
-    addI2cResponse(resp, status, data, respLen, doc);
-    return resp;
+    if (node == 0) return noGpioNode();
+    return i2cResult(node);
 #else
-    // On the GPIO slave itself, /i2c_get is a no-op stub — /i2c_act already
-    // returns the data inline. Return the last status only.
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddStringToObject(resp, "info", "use /i2c_act; it returns data inline");
-    return resp;
+    return Reply::refuse(Reply::BAD_REQUEST, "i2c_act already returns the data on this board");
 #endif
 }
 
@@ -2252,21 +1916,12 @@ static uint8_t displayNodeOf(cJSON* doc) {
     return (uint8_t)node;
 }
 
-static cJSON* displayReply(uint8_t node, cJSON* doc) {
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resp, "node", node);
-    cJSON* q = cJSON_GetObjectItem(doc, "qid");
-    if (q && cJSON_IsNumber(q)) cJSON_AddNumberToObject(resp, "qid", q->valueint);
-    return resp;
-}
-
-static const char* displayAbortText(uint32_t abort) {
+static cJSON* displayRefused(uint8_t node, uint32_t abort) {
     switch (abort) {
-    case 0x06070012UL: return "display JSON too long for the node";
-    case 0x08000022UL: return "display node busy (its queue is full)";
-    case 0x06020000UL: return "node has no LED panel display (no object 0x2A00)";
-    case 0x05040000UL: return "no answer from the display node";
-    default:           return "SDO write to the display node failed";
+    case 0x06070012UL: return Reply::refuse(Reply::BAD_REQUEST, "display JSON too long for node %u", node);
+    case 0x08000022UL: return Reply::refuse(Reply::BUSY, "the queue of display node %u is full", node);
+    case 0x06020000UL: return Reply::refuse(Reply::BAD_REQUEST, "node %u has no LED panel display", node);
+    default:           return sentTo(node, false);
     }
 }
 #endif
@@ -2277,23 +1932,15 @@ cJSON* DeviceRouter::handleDisplayAct(cJSON* doc) {
     uint8_t node = displayNodeOf(doc);
     if (node == 0) return nullptr;              // local display answers
 
-    cJSON* resp = displayReply(node, doc);
     cJSON* d = cJSON_GetObjectItem(doc, "display");
-    if (!d || !cJSON_IsObject(d)) {
-        cJSON_AddStringToObject(resp, "error", "missing \"display\" object");
-        return resp;
-    }
+    if (!cJSON_IsObject(d)) return Reply::refuse(Reply::BAD_REQUEST, "no \"display\"");
     char* txt = cJSON_PrintUnformatted(d);
-    if (!txt) {
-        cJSON_AddStringToObject(resp, "error", "out of memory");
-        return resp;
-    }
+    if (!txt) return Reply::refuse(Reply::BUSY, "no memory for the display text");
     size_t len = strlen(txt);
     if (len > PanelLogic::JSON_MAX) {
         cJSON_free(txt);
-        cJSON_AddStringToObject(resp, "error", "display object longer than 1000 bytes as JSON");
-        cJSON_AddNumberToObject(resp, "length", (double)len);
-        return resp;
+        return Reply::refuse(Reply::BAD_REQUEST, "\"display\" is %u bytes of JSON, %u fit",
+                             (unsigned)len, (unsigned)PanelLogic::JSON_MAX);
     }
     // Probe with the state word first: readSDO fails at once for a node that never announced
     // itself, and after one unanswered read (100 ms) marks it absent until it boots again. The
@@ -2302,8 +1949,7 @@ cJSON* DeviceRouter::handleDisplayAct(cJSON* doc) {
     size_t probeLen = 0;
     if (!CANopenModule::readSDO(node, UC2_OD::DISPLAY_STATE, 0, probe, sizeof(probe), &probeLen)) {
         cJSON_free(txt);
-        cJSON_AddStringToObject(resp, "error", "display node not on the bus (no answer to 0x2A01)");
-        return resp;
+        return sentTo(node, false);
     }
     // The node takes up to four texts at once and empties its queue every
     // frame (20 ms): only "queue full" is worth another try.
@@ -2316,13 +1962,7 @@ cJSON* DeviceRouter::handleDisplayAct(cJSON* doc) {
         if (!ok && abort != 0x08000022UL) break;
     }
     cJSON_free(txt);
-    if (ok) {
-        cJSON_AddNumberToObject(resp, "success", 1);
-    } else {
-        cJSON_AddStringToObject(resp, "error", displayAbortText(abort));
-        if (abort != 0) cJSON_AddNumberToObject(resp, "abort", (double)abort);
-    }
-    return resp;
+    return ok ? Reply::ok() : displayRefused(node, abort);
 #else
     return nullptr;
 #endif
@@ -2334,13 +1974,10 @@ cJSON* DeviceRouter::handleDisplayGet(cJSON* doc) {
     uint8_t node = displayNodeOf(doc);
     if (node == 0) return nullptr;              // local display answers
 
-    cJSON* resp = displayReply(node, doc);
     uint8_t b[4] = {0};
     size_t got = 0;
-    if (!CANopenModule::readSDO(node, UC2_OD::DISPLAY_STATE, 0, b, sizeof(b), &got) || got != 4) {
-        cJSON_AddStringToObject(resp, "error", "no display state from the node (0x2A01)");
-        return resp;
-    }
+    if (!CANopenModule::readSDO(node, UC2_OD::DISPLAY_STATE, 0, b, sizeof(b), &got) || got != 4)
+        return sentTo(node, false);
     uint32_t w = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
     PanelLogic::State st = PanelLogic::unpackState(w);
     cJSON* d = cJSON_CreateObject();
@@ -2354,6 +1991,8 @@ cJSON* DeviceRouter::handleDisplayGet(cJSON* doc) {
     cJSON_AddNumberToObject(d, "lastRejected", st.rejected ? 1 : 0);
     cJSON_AddNumberToObject(d, "updates", st.updates);
     cJSON_AddNumberToObject(d, "state", (double)w);
+    cJSON* resp = Reply::ok();
+    cJSON_AddNumberToObject(resp, "node", node);
     cJSON_AddItemToObject(resp, "display", d);
     return resp;
 #else
@@ -2370,20 +2009,12 @@ cJSON* DeviceRouter::handleDigitalInGet(cJSON* doc) {
         // SDO read OD 0x2300 sub `id` from the remote slave. id is 1-based to
         // mirror the local API; sub 0 is the array length per CiA 301.
         uint8_t v = 0; size_t got = 0;
-        bool ok = CANopenModule::readSDO(node, 0x2300, (uint8_t)id,
-                                         &v, sizeof(v), &got);
-        log_i("DR digitalin_get REMOTE  node=%u id=%d -> ok=%d val=%u",
-              node, id, ok, (unsigned)v);
-        cJSON* resp = cJSON_CreateObject();
+        if (!CANopenModule::readSDO(node, UC2_OD::DIGITAL_INPUT_STATE, (uint8_t)id, &v, sizeof(v), &got))
+            return sentTo(node, false);
+        cJSON* resp = Reply::ok();
         cJSON_AddNumberToObject(resp, "node", node);
         cJSON_AddNumberToObject(resp, "digitalinid", id);
-        cJSON_AddNumberToObject(resp, "digitalinval", ok ? v : 0);
-        cJSON_AddBoolToObject(resp, "ok", ok);
-        cJsonTool::setJsonInt(
-            resp,
-            "qid",
-            cJsonTool::getJsonInt(doc, "qid")
-        );
+        cJSON_AddNumberToObject(resp, "digitalinval", v);
         return resp;
     }
 #endif
@@ -2392,13 +2023,5 @@ cJSON* DeviceRouter::handleDigitalInGet(cJSON* doc) {
     if (runtimeConfig.digitalIn)
         return DigitalInController::get(doc);
 #endif
-    cJSON* resp = cJSON_CreateObject();
-    cJSON_AddStringToObject(resp, "error", "digitalin_get not available locally and no remote node specified");
-    cJSON_AddNumberToObject(resp, "digitalinid", id);
-    cJsonTool::setJsonInt(
-        resp,
-        "qid",
-        cJsonTool::getJsonInt(doc, "qid")
-    );
-    return resp;
+    return Reply::refuse(Reply::BAD_REQUEST, "this board has no digital input %d; name the \"node\" that has it", id);
 }

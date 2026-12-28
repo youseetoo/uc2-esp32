@@ -66,33 +66,7 @@ namespace QidRegistry
             return;
         cJSON_AddNumberToObject(root, "qid", qid);
         cJSON_AddStringToObject(root, "state", stateStr);
-
-        char *jsonString = cJSON_PrintUnformatted(root);
-        cJSON_Delete(root);
-        if (jsonString == NULL)
-            return;
-
-        SerialProcess::safeSendJsonString(jsonString);
-        free(jsonString);
-    }
-
-    static const char *stateToString(QidState state)
-    {
-        switch (state)
-        {
-        case QID_BUSY:
-            return "busy";
-        case QID_DONE:
-            return "done";
-        case QID_PAUSED:
-            return "paused";
-        case QID_TIMEOUT:
-            return "timeout";
-        case QID_ERROR:
-            return "error";
-        default:
-            return "unknown";
-        }
+        SerialProcess::send(root);
     }
 
     bool registerQid(int qid, uint8_t numActions, uint32_t timeoutMs)
@@ -338,41 +312,6 @@ namespace QidRegistry
             }
         }
         xSemaphoreGive(xQidMutex);
-    }
-
-    int handleQidStateQuery(cJSON *doc)
-    {
-        int qid = cJsonTool::getJsonInt(doc, "qid");
-        QidState state = getQidState(qid);
-
-        cJSON *root = cJSON_CreateObject();
-        if (root == NULL)
-            return -1;
-        cJSON_AddNumberToObject(root, "qid", qid);
-        cJSON_AddStringToObject(root, "state", stateToString(state));
-
-        char *jsonString = cJSON_PrintUnformatted(root);
-        cJSON_Delete(root);
-        if (jsonString == NULL)
-            return -1;
-
-        SerialProcess::safeSendJsonString(jsonString);
-        free(jsonString);
-        return qid;
-    }
-
-    int handleQidPause(cJSON *doc)
-    {
-        int qid = cJsonTool::getJsonInt(doc, "qid");
-        bool ok = pauseQid(qid);
-        return ok ? qid : -1;
-    }
-
-    int handleQidResume(cJSON *doc)
-    {
-        int qid = cJsonTool::getJsonInt(doc, "qid");
-        bool ok = resumeQid(qid);
-        return ok ? qid : -1;
     }
 
 } // namespace QidRegistry

@@ -3,6 +3,7 @@
 #include "Arduino.h"
 #include "cJSON.h"
 #include "cJsonTool.h"
+#include "../serial/SerialProcess.h"
 
 namespace FocusScan
 {
@@ -71,7 +72,6 @@ namespace FocusScan
                 cmd.radius = 8;
                 cmd.ledIndex = 0;
                 cmd.region[0] = 0;
-                cmd.qid = 0;
                 LedController::execLedCommand(cmd);
                 vTaskDelay(pdMS_TO_TICKS(sd.delayTimePreTrigger));
                 triggerOutput(pinConfig.CAMERA_TRIGGER_PIN, sd.delayTimeTrigger);
@@ -105,12 +105,7 @@ namespace FocusScan
         cJSON_AddItemToObject(json, "focusscan", focusscan);
         cJsonTool::setJsonInt(json, keyQueueID, sd.qid);
         cJsonTool::setJsonInt(json, "success", 1);
-        Serial.println("++");
-        char *ret = cJSON_PrintUnformatted(json);
-        Serial.println(ret);
-        cJSON_Delete(json);
-        free(ret);
-        Serial.println("--");
+        SerialProcess::send(json);
 
         isRunning = false;
         if (isThread)

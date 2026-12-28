@@ -78,9 +78,4 @@ public:
     // CanOpenOTAStreaming::flashSlave().
     static cJSON* handleOtaStart(cJSON* doc);
 #endif
-
-private:
-#ifdef CAN_CONTROLLER_CANOPEN
-    static cJSON* handleStateGet(uint8_t nodeId);
-#endif
 };

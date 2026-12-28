@@ -52,26 +52,9 @@ namespace StageScan
     }
 
     // -------------------------------------------------------------------------
-    // Serial notifications: framed (++/--) through the output queue, so they
-    // never interleave with responses other tasks are writing.
-    // -------------------------------------------------------------------------
-    static void sendJson(cJSON *json)
-    {
-        char *s = cJSON_PrintUnformatted(json);
-        if (s)
-        {
-            SerialProcess::safeSendJsonString(s);
-            free(s);
-        }
-        cJSON_Delete(json);
-    }
-
-    // -------------------------------------------------------------------------
     // Camera trigger: a clean pulse on CAMERA_TRIGGER_PIN, then the
-    // {"cam":1,"frame":n} notification the host uses for software triggering
-    // and frame counting. (It used to be printed *inside* the pulse, so the
-    // pulse width was whatever the UART took.) Without a trigger pin only the
-    // notification is sent.
+    // event "cam" with its frame number, which the host uses for software
+    // triggering and frame counting. Without a trigger pin only the event is sent.
     // -------------------------------------------------------------------------
     static void fireTrigger(uint32_t frameIndex, int pulseMs)
     {
@@ -86,10 +69,9 @@ namespace StageScan
                 vTaskDelay(pdMS_TO_TICKS(pulseMs));
             digitalWrite(pin, inv ? HIGH : LOW);
         }
-        cJSON *j = cJSON_CreateObject();
-        cJSON_AddNumberToObject(j, "cam", 1);
-        cJSON_AddNumberToObject(j, "frame", (double)frameIndex);
-        sendJson(j);
+        cJSON *cam = cJSON_CreateObject();
+        cJSON_AddNumberToObject(cam, "frame", (double)frameIndex);
+        SerialProcess::event("cam", cam);
     }
 
     // -------------------------------------------------------------------------
@@ -453,7 +435,7 @@ namespace StageScan
         }
         else
         {
-            log_w("stagescan: no CAMERA_TRIGGER_PIN, only {\"cam\":1} notifications will be sent");
+            log_w("stagescan: no CAMERA_TRIGGER_PIN, only events \"cam\" will be sent");
         }
         allLightsOff(sd);
 
@@ -492,7 +474,7 @@ namespace StageScan
         cJsonTool::setJsonInt(json, "aborted", st.aborted ? 1 : 0);
         cJsonTool::setJsonInt(json, keyQueueID, sd.qid);
         cJsonTool::setJsonInt(json, "success", (st.aborted || st.moveTimeouts) ? 0 : 1);
-        sendJson(json);
+        SerialProcess::send(json);
 
         isRunning = false;
         if (isThread)

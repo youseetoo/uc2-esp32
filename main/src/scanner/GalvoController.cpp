@@ -12,6 +12,7 @@
 #include <cstring>
 #include <stdio.h>
 #include "PinConfig.h"
+#include "../serial/Reply.h"
 
 #ifdef CAN_CONTROLLER_CANOPEN
 #include "../canopen/DeviceRouter.h"
@@ -19,8 +20,7 @@
 
 static const char *TAG = "GalvoCtrl";
 
-// Use printf for guaranteed output
-#define GALVO_LOG(fmt, ...) printf("[%s] " fmt "\n", TAG, ##__VA_ARGS__)
+#define GALVO_LOG(fmt, ...) log_i("[%s] " fmt, TAG, ##__VA_ARGS__)
 
 // Static member definitions
 GalvoDAC GalvoController::dac_;
@@ -161,13 +161,7 @@ void GalvoController::loop()
 
 cJSON *GalvoController::get(cJSON *doc)
 {
-    // Echo the request qid so the host serial layer can match this status reply
-    // to its command (LOCAL/standalone analog of the REMOTE fix in DeviceRouter).
-    cJSON *resp = getStatus(requestBits(doc));
-    cJSON *qidItem = doc ? cJSON_GetObjectItem(doc, "qid") : nullptr;
-    if (resp && qidItem && cJSON_IsNumber(qidItem) && !cJSON_GetObjectItem(resp, "qid"))
-        cJSON_AddNumberToObject(resp, "qid", qidItem->valuedouble);
-    return resp;
+    return getStatus(requestBits(doc));
 }
 
 cJSON *GalvoController::act(cJSON *doc)
@@ -214,23 +208,11 @@ cJSON *GalvoController::act(cJSON *doc)
 
 cJSON *GalvoController::processCommand(cJSON *doc)
 {
-    
-    cJSON *response = cJSON_CreateObject();
-
 #if defined(CAN_CONTROLLER_CANOPEN) && (NODE_ROLE == 1)
     // ========== MASTER MODE - Forward commands via DeviceRouter ==========
     GALVO_LOG("Master mode - routing via DeviceRouter");
 
-    cJSON *routed = DeviceRouter::handleGalvoAct(doc);
-    if (routed)
-    {
-        cJSON_Delete(response);
-        return routed;
-    }
-
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(response, "error", "Master mode - DeviceRouter returned no response");
-    return response;
+    return DeviceRouter::handleGalvoAct(doc);
 
 #else
     // ========== SLAVE MODE - Execute commands locally ==========
@@ -240,9 +222,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
     // DAC8563 board gives full resolution). They become DAC codes here.
     const int bits = requestBits(doc);
     if (bits == 0) {
-        cJSON_AddBoolToObject(response, "success", false);
-        cJSON_AddStringToObject(response, "error", "bits must be 1..16");
-        return response;
+        return Reply::refuse(Reply::BAD_REQUEST, "bits must be 1..16");
     }
     const uint32_t vmax = GalvoCodes::maxFor(bits);
 
@@ -252,9 +232,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
     {
         GALVO_LOG("STOP command received");
         scanner_.stop();
-        cJSON_AddBoolToObject(response, "success", true);
-        cJSON_AddStringToObject(response, "message", "Scanning stopped");
-        return response;
+        return Reply::ok();
     }
     // Check for laser_trigger manual override
     cJSON *laser_trigger = cJSON_GetObjectItem(doc, "laser_trigger");
@@ -273,15 +251,11 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         } else if (strcmp(trigger_str, "CONTINUOUS") == 0) {
             mode = TRIGGER_CONTINUOUS;
         } else {
-            cJSON_AddBoolToObject(response, "success", false);
-            cJSON_AddStringToObject(response, "error", "Invalid trigger mode (use AUTO, HIGH, LOW, or CONTINUOUS)");
-            return response;
+            return Reply::refuse(Reply::BAD_REQUEST, "Invalid trigger mode (use AUTO, HIGH, LOW, or CONTINUOUS)");
         }
         
         scanner_.setTriggerMode(mode);
-        cJSON_AddBoolToObject(response, "success", true);
-        cJSON_AddStringToObject(response, "message", "Trigger mode set");
-        return response;
+        return Reply::ok();
     }
 
     // Check for arbitrary points array
@@ -292,9 +266,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         GALVO_LOG("POINTS command received: %d points", point_count);
         
         if (point_count == 0 || point_count > SCANNER_MAX_ARBITRARY_POINTS) {
-            cJSON_AddBoolToObject(response, "success", false);
-            cJSON_AddStringToObject(response, "error", "Invalid point count (1-256)");
-            return response;
+            return Reply::refuse(Reply::BAD_REQUEST, "Invalid point count (1-256)");
         }
         
         ArbitraryScanPoint points[SCANNER_MAX_ARBITRARY_POINTS];
@@ -302,9 +274,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         for (int i = 0; i < point_count; ++i) {
             cJSON *point = cJSON_GetArrayItem(points_array, i);
             if (!point || !cJSON_IsObject(point)) {
-                cJSON_AddBoolToObject(response, "success", false);
-                cJSON_AddStringToObject(response, "error", "Invalid point format");
-                return response;
+                return Reply::refuse(Reply::BAD_REQUEST, "Invalid point format");
             }
             
             cJSON *x_item = cJSON_GetObjectItem(point, "x");
@@ -312,17 +282,13 @@ cJSON *GalvoController::processCommand(cJSON *doc)
             cJSON *dwell_item = cJSON_GetObjectItem(point, "dwell_us");
             
             if (!x_item || !y_item || !dwell_item) {
-                cJSON_AddBoolToObject(response, "success", false);
-                cJSON_AddStringToObject(response, "error", "Missing x, y, or dwell_us in point");
-                return response;
+                return Reply::refuse(Reply::BAD_REQUEST, "Missing x, y, or dwell_us in point");
             }
             
             double px = cJSON_GetNumberValue(x_item);
             double py = cJSON_GetNumberValue(y_item);
             if (px < 0 || py < 0 || px > vmax || py > vmax) {
-                cJSON_AddBoolToObject(response, "success", false);
-                cJSON_AddStringToObject(response, "error", "Coordinate out of range (0 to 2^bits - 1)");
-                return response;
+                return Reply::refuse(Reply::BAD_REQUEST, "Coordinate out of range (0 to 2^bits - 1)");
             }
             points[i].x = GalvoCodes::fromBits((uint32_t)px, bits);
             points[i].y = GalvoCodes::fromBits((uint32_t)py, bits);
@@ -331,9 +297,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         
         // Set points
         if (!scanner_.setArbitraryPoints(points, point_count)) {
-            cJSON_AddBoolToObject(response, "success", false);
-            cJSON_AddStringToObject(response, "error", "Failed to set points");
-            return response;
+            return Reply::refuse(Reply::BAD_REQUEST, "Failed to set points");
         }
         
         // Switch to arbitrary scan mode
@@ -353,8 +317,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         GALVO_LOG("Starting arbitrary point scan with %d points", point_count);
         scanner_.start();
         
-        cJSON_AddBoolToObject(response, "success", true);
-        cJSON_AddStringToObject(response, "message", "Arbitrary point scan started");
+        cJSON *response = Reply::ok();
         cJSON_AddNumberToObject(response, "point_count", point_count);
         return response;
     }
@@ -363,10 +326,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
     if (save_cmd && cJSON_IsTrue(save_cmd))
     {
         GALVO_LOG("SAVE command received");
-        bool saved = saveConfig();
-        cJSON_AddBoolToObject(response, "success", saved);
-        cJSON_AddStringToObject(response, "message", saved ? "Config saved" : "Save failed");
-        return response;
+        return saveConfig() ? Reply::ok() : Reply::refuse(Reply::BUSY, "the configuration could not be stored");
     }
 
     // Check for auto_start setting
@@ -381,9 +341,7 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         prefs_.end();
 
         auto_start_enabled_ = enable;
-        cJSON_AddBoolToObject(response, "success", true);
-        cJSON_AddStringToObject(response, "message", enable ? "Auto-start enabled" : "Auto-start disabled");
-        return response;
+        return Reply::ok();
     }
 
     // Circle (ring TIRF): {"circle": {"r": 300, "period_us": 5000, ...}}
@@ -394,15 +352,12 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         const char *why = nullptr;
         if (!parseCircleJson(circle_obj, bits, circle, &why) || !setCircle(circle, bits, &why))
         {
-            cJSON_AddBoolToObject(response, "success", false);
-            cJSON_AddStringToObject(response, "error", why ? why : "Invalid circle");
-            return response;
+            return Reply::refuse(Reply::BAD_REQUEST, "%s", why ? why : "Invalid circle");
         }
         scanner_.setScanMode(SCAN_MODE_CIRCLE);
         scanner_.start();
         GALVO_LOG("CIRCLE started");
-        cJSON_AddBoolToObject(response, "success", true);
-        cJSON_AddStringToObject(response, "message", "Circle started");
+        cJSON *response = Reply::ok();
         cJSON_AddItemToObject(response, "circle",
                               circleToJson(scanner_.getCircleConfig(), GalvoCodes::BITS, bits));
         return response;
@@ -425,33 +380,13 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         // drops the flyback in bidirectional mode (fly = bidir ? 0 : fly_samples)
         // and pre_samples is still a useful pre-blanking hold in both modes.
 
-        if (parseJsonConfig(config_obj, config, bits))
-        {
-            if (scanner_.setConfig(config))
-            {
-                // Switch to raster mode when config is provided
-                scanner_.setScanMode(SCAN_MODE_RASTER);
-                
-                GALVO_LOG("Config applied, starting scanner...");
-                scanner_.start();
-
-                cJSON_AddBoolToObject(response, "success", true);
-                cJSON_AddStringToObject(response, "message", "Config applied, scanning started");
-                cJSON_AddItemToObject(response, "config", configToJson(config, bits));
-            }
-            else
-            {
-                GALVO_LOG("ERROR: Invalid configuration");
-                cJSON_AddBoolToObject(response, "success", false);
-                cJSON_AddStringToObject(response, "error", "Invalid configuration values");
-            }
-        }
-        else
-        {
-            GALVO_LOG("ERROR: Failed to parse config JSON");
-            cJSON_AddBoolToObject(response, "success", false);
-            cJSON_AddStringToObject(response, "error", "Failed to parse config");
-        }
+        if (!parseJsonConfig(config_obj, config, bits) || !scanner_.setConfig(config))
+            return Reply::refuse(Reply::BAD_REQUEST, "the values of \"config\" do not fit");
+        scanner_.setScanMode(SCAN_MODE_RASTER);
+        GALVO_LOG("Config applied, starting scanner...");
+        scanner_.start();
+        cJSON *response = Reply::ok();
+        cJSON_AddItemToObject(response, "config", configToJson(config, bits));
         return response;
     }
 
@@ -463,24 +398,16 @@ cJSON *GalvoController::processCommand(cJSON *doc)
         int size = cJSON_GetArraySize(x_lut);
         GALVO_LOG("X_LUT received with %d entries", size);
 
-        if (size == SCANNER_X_LUT_N)
+        if (size != SCANNER_X_LUT_N)
+            return Reply::refuse(Reply::BAD_REQUEST, "\"x_lut\" needs %d entries", SCANNER_X_LUT_N);
+        uint16_t lut[SCANNER_X_LUT_N];
+        for (int i = 0; i < size; ++i)
         {
-            uint16_t lut[SCANNER_X_LUT_N];
-            for (int i = 0; i < size; ++i)
-            {
-                cJSON *item = cJSON_GetArrayItem(x_lut, i);
-                lut[i] = GalvoCodes::fromBits((uint32_t)cJSON_GetNumberValue(item), bits);
-            }
-            scanner_.setXLUT(lut);
-            cJSON_AddBoolToObject(response, "success", true);
-            cJSON_AddStringToObject(response, "message", "X LUT applied");
+            cJSON *item = cJSON_GetArrayItem(x_lut, i);
+            lut[i] = GalvoCodes::fromBits((uint32_t)cJSON_GetNumberValue(item), bits);
         }
-        else
-        {
-            cJSON_AddBoolToObject(response, "success", false);
-            cJSON_AddStringToObject(response, "error", "X LUT must have 256 entries");
-        }
-        return response;
+        scanner_.setXLUT(lut);
+        return Reply::ok();
     }
 
     // Direct positioning / park: {"galvo": {"x": 2048, "y": 2048}}
@@ -495,15 +422,12 @@ cJSON *GalvoController::processCommand(cJSON *doc)
             uint16_t x = tx ? (uint16_t)cJSON_GetNumberValue(tx) : GalvoCodes::toBits(cur.x_min, bits);
             uint16_t y = ty ? (uint16_t)cJSON_GetNumberValue(ty) : GalvoCodes::toBits(cur.y_min, bits);
             gotoXY(x, y, bits);
-            cJSON_AddBoolToObject(response, "success", true);
-            cJSON_AddStringToObject(response, "message", "Parked");
-            return response;
+            return Reply::ok();
         }
     }
 
     // Default: return status
     GALVO_LOG("No specific command, returning status");
-    cJSON_Delete(response);
     return getStatus(bits);
 #endif // CAN_CONTROLLER_CANOPEN Master/Slave mode selection
 }

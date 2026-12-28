@@ -506,8 +506,7 @@ namespace TMCController
             esp_task_wdt_reset(); // Reset (feed) the watchdog timer
             // Set the StallGuard threshold
             driver.SGTHRS(sgthrs);
-            Serial.print("Testing SGTHRS: ");
-            Serial.println(sgthrs);
+            log_i("Testing SGTHRS: %d", (int)sgthrs);
 
             // Check for obstacle detection by monitoring the DIAG pin
             if (digitalRead(pinConfig.tmc_pin_diag) == LOW)
@@ -528,13 +527,12 @@ namespace TMCController
 
         if (!obstacleDetected)
         {
-            Serial.println("Obstacle not detected within threshold range.");
+            log_i("Obstacle not detected within threshold range.");
             // Optionally: Reverse direction or take other actions
         }
         else
         {
-            Serial.print("Optimal SGTHRS found: ");
-            Serial.println(sgthrs);
+            log_i("Optimal SGTHRS found: %d", (int)sgthrs);
         }
         FocusMotor::stopStepper(mStepper);
 #endif

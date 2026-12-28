@@ -1810,7 +1810,7 @@ cJSON* CANopenModule::get(cJSON* /*doc*/)
 // Read a VISIBLE_STRING OD entry (sub 0) from a remote node into a NUL-terminated
 // buffer. Returns true on success. Used by the bus scan to fetch each slave's
 // build timestamp (0x2508), firmware version (0x2500), image (0x2501) and MAC (0x2509).
-static bool readNodeString(uint8_t nodeId, uint16_t index, char* out, size_t outSize)
+bool CANopenModule::readNodeString(uint8_t nodeId, uint16_t index, char* out, size_t outSize)
 {
     if (!out || outSize == 0) return false;
     out[0] = '\0';

@@ -43,6 +43,7 @@ public:
     static bool writeSDO(uint8_t nodeId, uint16_t index, uint8_t subIndex,
                          uint8_t* data, size_t dataSize,
                          uint32_t timeoutMs = 250);
+    static bool readNodeString(uint8_t nodeId, uint16_t index, char* out, size_t outSize);
     static bool readSDO(uint8_t nodeId, uint16_t index, uint8_t subIndex,
                         uint8_t* buf, size_t bufSize, size_t* readSize);
 

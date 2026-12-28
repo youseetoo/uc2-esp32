@@ -14,6 +14,7 @@
 #if defined(CAN_CONTROLLER_CANOPEN) && !defined(CANOPEN_OTA_NO_SENDER)
 
 #include "CANopenModule.h"
+#include "OtaImage.h"
 #include "UC2_OD_Indices.h"
 #include <Arduino.h>
 #include <esp_log.h>
@@ -68,6 +69,21 @@ void cleanup() {
     s_chunkPos       = 0;
 }
 
+// A wrong image takes a board off the bus until someone plugs a USB cable into it, so the first
+// chunk is compared with the image the node runs. A node too old to report its image gets any.
+bool imageFitsNode() {
+    const char* name = OtaImage::nameIn(s_chunk, s_chunkPos);
+    char nodeImage[OtaImage::NAME_SIZE] = "";
+    CANopenModule::readNodeString(s_nodeId, UC2_OD::BOARD_NAME, nodeImage, sizeof(nodeImage));
+    if (name && (!nodeImage[0] || OtaImage::fits(name, nodeImage, s_nodeId))) return true;
+    char err[224];
+    snprintf(err, sizeof(err),
+             "{\"ota_status\":\"error\",\"error\":\"wrong_image\",\"nodeId\":%u,\"image\":\"%s\",\"node_image\":\"%s\"}",
+             s_nodeId, name ? name : "", nodeImage);
+    emitJson(err);
+    return false;
+}
+
 // Push the buffered chunk to the slave. On the first call also primes the
 // slave with CRC32 + size and opens the streaming SDO session for
 // OTA_FIRMWARE_DATA. Returns false on error (and emits an error JSON).
@@ -78,6 +94,8 @@ bool flushChunk() {
     }
 
     if (!s_streamOpen) {
+        if (!imageFitsNode()) return false;
+
         // 1) Tell the slave the expected CRC32 (so it can verify the image).
         if (!CANopenModule::writeSDO_u32(s_nodeId, UC2_OD::OTA_FIRMWARE_CRC32,
                                          0, s_expectedCrc32)) {

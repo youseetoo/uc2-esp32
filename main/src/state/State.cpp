@@ -18,6 +18,11 @@
 #include "../digitalin/DigitalInController.h"
 #endif
 
+// This image's name, also at a fixed place in the .bin file: ESP-IDF links this section right behind
+// its app description. The master reads it there before it sends an image to a node (OtaImage.h).
+extern const char UC2_IMAGE_NAME[64];
+__attribute__((section(".rodata_custom_desc"))) const char UC2_IMAGE_NAME[64] = UC2_FW_IMAGE;
+
 namespace State
 {
 
@@ -216,7 +221,7 @@ namespace State
 			cJSON_AddItemToObject(st, "identifier_id", cJSON_CreateString(identifier_id));
 			cJSON_AddItemToObject(st, "identifier_date", cJSON_CreateString(identifier_date));
 			cJSON_AddItemToObject(st, "identifier_version", cJSON_CreateString(UC2_FW_VERSION));
-			cJSON_AddItemToObject(st, "identifier_image", cJSON_CreateString(UC2_FW_IMAGE));
+			cJSON_AddItemToObject(st, "identifier_image", cJSON_CreateString(UC2_IMAGE_NAME));
 			cJSON_AddItemToObject(st, "identifier_author", cJSON_CreateString(identifier_author));
 			cJSON_AddItemToObject(st, "IDENTIFIER_NAME", cJSON_CreateString(IDENTIFIER_NAME));
 			cJSON_AddItemToObject(st, "configIsSet", cJSON_CreateNumber(config_set));

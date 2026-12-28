@@ -1,0 +1,249 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 1552" width="1480" height="1552" font-family="Inter,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" role="img" aria-labelledby="t d">
+<title id="t">UC2 serial protocol 3</title>
+<desc id="d">Six exchanges between a program, UC2-REST, the master ESP32 and a motor board: connect, move, stop, a refused request, a scan and an event, with the kinds of line and the words for errors and ends.</desc>
+<defs><marker id="m14202a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0.6L10 5L0 9.4z" fill="#14202a"/></marker><marker id="m1c7c3c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0.6L10 5L0 9.4z" fill="#1c7c3c"/></marker><marker id="m1d5fa8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0.6L10 5L0 9.4z" fill="#1d5fa8"/></marker><marker id="m7b8a94" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0.6L10 5L0 9.4z" fill="#7b8a94"/></marker><marker id="ma85400" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0.6L10 5L0 9.4z" fill="#a85400"/></marker><marker id="mb3261e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0.6L10 5L0 9.4z" fill="#b3261e"/></marker></defs>
+<rect width="1480" height="1552" fill="#fff"/>
+<text x="24" y="46" font-size="30" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">UC2 serial protocol 3</text>
+<text x="24" y="72" font-size="15" fill="#52626d" text-anchor="start" font-weight="400" xml:space="preserve">How UC2-REST and the ESP32 talk to each other: one JSON object per line, in both directions.</text>
+<path d="M112 146V1508" stroke="#c3ced5" stroke-width="2"/>
+<rect x="30.0" y="96" width="164" height="50" rx="6" fill="#fff" stroke="#14202a" stroke-width="1.4"/>
+<text x="112" y="118" font-size="15" fill="#14202a" text-anchor="middle" font-weight="700" xml:space="preserve">Your program</text>
+<text x="112" y="136" font-size="12" fill="#52626d" text-anchor="middle" font-weight="400" xml:space="preserve">ImSwitch, a script</text>
+<path d="M318 146V1508" stroke="#c3ced5" stroke-width="2"/>
+<rect x="228.0" y="96" width="180" height="50" rx="6" fill="#fff" stroke="#14202a" stroke-width="1.4"/>
+<text x="318" y="118" font-size="15" fill="#14202a" text-anchor="middle" font-weight="700" xml:space="preserve">UC2-REST</text>
+<text x="318" y="136" font-size="12" fill="#52626d" text-anchor="middle" font-weight="400" xml:space="preserve">uc2rest on the computer</text>
+<path d="M748 146V1508" stroke="#c3ced5" stroke-width="2"/>
+<rect x="666.0" y="96" width="164" height="50" rx="6" fill="#fff" stroke="#14202a" stroke-width="1.4"/>
+<text x="748" y="118" font-size="15" fill="#14202a" text-anchor="middle" font-weight="700" xml:space="preserve">Master ESP32</text>
+<text x="748" y="136" font-size="12" fill="#52626d" text-anchor="middle" font-weight="400" xml:space="preserve">CAN master, on USB</text>
+<path d="M956 146V1508" stroke="#c3ced5" stroke-width="2"/>
+<rect x="874.0" y="96" width="164" height="50" rx="6" fill="#fff" stroke="#14202a" stroke-width="1.4"/>
+<text x="956" y="118" font-size="15" fill="#14202a" text-anchor="middle" font-weight="700" xml:space="preserve">Motor board</text>
+<text x="956" y="136" font-size="12" fill="#52626d" text-anchor="middle" font-weight="400" xml:space="preserve">ESP32 on the CAN bus</text>
+<text x="215.0" y="164" font-size="12" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Python</text>
+<text x="533.0" y="126" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" xml:space="preserve">serial port, 921600 baud</text>
+<text x="852.0" y="164" font-size="12" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">CANopen</text>
+<path d="M24 180H1052" stroke="#c3ced5" stroke-width="1.2"/>
+<circle cx="37" cy="204" r="12" fill="#14202a"/>
+<text x="37" y="209" font-size="13" fill="#fff" text-anchor="middle" font-weight="700" xml:space="preserve">1</text>
+<text x="58" y="209" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Connect</text>
+<text x="130.3" y="209" font-size="13" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">nothing else is sent until the number of the protocol fits</text>
+<path d="M119 248H311" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="241" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">UC2Client(port)</text>
+<path d="M325 260H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
+<text x="533.0" y="253" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/state_get","qid":1}</text>
+<path d="M741 298H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
+<text x="533.0" y="291" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":1,"ok":1,"uc2":3,"role":"master","firmware":"…"}</text>
+<text x="124" y="320" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Another number, or an answer in the old form: FirmwareMismatch, and nothing moves.</text>
+<path d="M24 350H1052" stroke="#c3ced5" stroke-width="1.2"/>
+<circle cx="37" cy="374" r="12" fill="#14202a"/>
+<text x="37" y="379" font-size="13" fill="#fff" text-anchor="middle" font-weight="700" xml:space="preserve">2</text>
+<text x="58" y="379" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Move</text>
+<text x="103.6" y="379" font-size="13" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">one reply when it has started, one end when it is over</text>
+<path d="M119 418H311" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="411" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">motor.move(…)</text>
+<path d="M325 430H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
+<text x="533.0" y="423" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/motor_act","qid":2,"motor":{"steppers":[…]}}</text>
+<text x="533.0" y="448" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"stepperid":1,"position":1000,"speed":20000}: always absolute steps</text>
+<path d="M755 452H949" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="445" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">target, speed, id, start</text>
+<path d="M949 480H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="473" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">each write confirmed</text>
+<path d="M741 492H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
+<text x="533.0" y="485" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":2,"ok":1}</text>
+<path d="M311 504H119" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="497" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">a Move</text>
+<path d="M949 532H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="525" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">position, moving</text>
+<path d="M325 544H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
+<text x="533.0" y="537" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/motor_get","qid":3}</text>
+<path d="M741 580H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
+<text x="533.0" y="573" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":3,"ok":1,"steppers":[{…"moving":1}]}</text>
+<text x="116" y="556" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">On the way nothing is sent</text>
+<text x="116" y="572" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">by itself: ask for the position</text>
+<path d="M949 604H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="597" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">arrived, id of the command</text>
+<path d="M741 622H325" stroke="#1c7c3c" stroke-width="2.2" fill="none" marker-end="url(#m1c7c3c)"/>
+<text x="533.0" y="615" font-size="12" fill="#1c7c3c" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":2,"end":"reached","steppers":[…]}</text>
+<path d="M311 634H119" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="627" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">wait(): “reached”</text>
+<path d="M24 650H1052" stroke="#c3ced5" stroke-width="1.2"/>
+<circle cx="37" cy="674" r="12" fill="#14202a"/>
+<text x="37" y="679" font-size="13" fill="#fff" text-anchor="middle" font-weight="700" xml:space="preserve">3</text>
+<text x="58" y="679" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Stop</text>
+<text x="103.6" y="679" font-size="13" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">while a move or a jog with qid 4 runs</text>
+<path d="M119 718H311" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="711" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">motor.stop()</text>
+<path d="M325 730H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
+<text x="533.0" y="723" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/motor_act","qid":5,"motor":{…"isStop":1}}</text>
+<path d="M755 742H949" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="735" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">stop, id</text>
+<path d="M949 772H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="765" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">stands, id of the stop</text>
+<path d="M741 784H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
+<text x="533.0" y="777" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":5,"ok":1,"steppers":[{…"position":412}]}</text>
+<path d="M741 820H325" stroke="#1c7c3c" stroke-width="2.2" fill="none" marker-end="url(#m1c7c3c)"/>
+<text x="533.0" y="813" font-size="12" fill="#1c7c3c" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":4,"end":"stopped","steppers":[…]}</text>
+<path d="M311 832H119" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="825" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">wait(): “stopped”</text>
+<text x="533.0" y="842" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">these two come in either order</text>
+<text x="760" y="810" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Not confirmed in 0.5 s: ok 0,</text>
+<text x="760" y="826" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">“unreachable”</text>
+<path d="M24 852H1052" stroke="#c3ced5" stroke-width="1.2"/>
+<circle cx="37" cy="876" r="12" fill="#14202a"/>
+<text x="37" y="881" font-size="13" fill="#fff" text-anchor="middle" font-weight="700" xml:space="preserve">4</text>
+<text x="58" y="881" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Refused</text>
+<text x="130.3" y="881" font-size="13" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">nothing was started, and no end will follow</text>
+<path d="M119 920H311" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="913" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">motor.move(…)</text>
+<path d="M325 932H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
+<text x="533.0" y="925" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/motor_act","qid":6,"motor":{…}}</text>
+<path d="M741 970H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
+<text x="533.0" y="963" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":6,"ok":0,"error":"limit","message":"…"}</text>
+<path d="M311 982H119" stroke="#b3261e" stroke-width="1.5" fill="none" marker-end="url(#mb3261e)"/>
+<text x="215.0" y="975" font-size="12.5" fill="#b3261e" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Refused: “limit”</text>
+<text x="760" y="958" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">nothing goes to the motor</text>
+<path d="M24 1000H1052" stroke="#c3ced5" stroke-width="1.2"/>
+<circle cx="37" cy="1024" r="12" fill="#14202a"/>
+<text x="37" y="1029" font-size="13" fill="#fff" text-anchor="middle" font-weight="700" xml:space="preserve">5</text>
+<text x="58" y="1029" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Scan</text>
+<text x="103.6" y="1029" font-size="13" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">the master does it alone and reports every picture</text>
+<path d="M119 1068H311" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="1061" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">motor.scan(…)</text>
+<path d="M325 1080H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
+<text x="533.0" y="1073" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/motor_act","qid":7,"stagescan":{…}}</text>
+<path d="M741 1116H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
+<text x="533.0" y="1109" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":7,"ok":1}</text>
+<rect x="260" y="1130" width="718" height="172" rx="6" fill="none" stroke="#52626d" stroke-width="1.3" stroke-dasharray="6 4"/>
+<rect x="260" y="1130" width="124" height="24" rx="4" fill="#52626d" stroke="none" stroke-width="1.4"/>
+<text x="322" y="1147" font-size="12.5" fill="#fff" text-anchor="middle" font-weight="600" xml:space="preserve">for every picture</text>
+<path d="M755 1158H949" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="1151" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">move; light on</text>
+<path d="M949 1186H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="1179" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">arrived; light is on</text>
+<path d="M741 1198H325" stroke="#a85400" stroke-width="2.2" fill="none" marker-end="url(#ma85400)"/>
+<text x="533.0" y="1191" font-size="12" fill="#a85400" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"event":"cam","frame":0}</text>
+<text x="760" y="1216" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">trigger pulse on the camera pin</text>
+<path d="M325 1240H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
+<text x="533.0" y="1233" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/motor_act","qid":8,"stagescan":{"triggered":0}}</text>
+<path d="M741 1276H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
+<text x="533.0" y="1269" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":8,"ok":1}</text>
+<text x="212" y="1232" font-size="12" fill="#52626d" text-anchor="end" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Only without a trigger</text>
+<text x="212" y="1247" font-size="12" fill="#52626d" text-anchor="end" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">cable (“hostTrigger”:1): the</text>
+<text x="212" y="1262" font-size="12" fill="#52626d" text-anchor="end" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">computer has triggered</text>
+<path d="M755 1272H949" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="1265" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">light off</text>
+<path d="M741 1330H325" stroke="#1c7c3c" stroke-width="2.2" fill="none" marker-end="url(#m1c7c3c)"/>
+<text x="533.0" y="1323" font-size="12" fill="#1c7c3c" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":7,"end":"reached","frames":9,"steppers":[…]}</text>
+<path d="M311 1342H119" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="1335" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">wait(): “reached”</text>
+<path d="M24 1360H1052" stroke="#c3ced5" stroke-width="1.2"/>
+<circle cx="37" cy="1384" r="12" fill="#14202a"/>
+<text x="37" y="1389" font-size="13" fill="#fff" text-anchor="middle" font-weight="700" xml:space="preserve">6</text>
+<text x="58" y="1389" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Event</text>
+<text x="112.5" y="1389" font-size="13" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">something that nobody asked for: here the gamepad has moved X</text>
+<path d="M949 1428H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
+<text x="852.0" y="1421" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">position, id 0</text>
+<path d="M741 1440H325" stroke="#a85400" stroke-width="2.2" fill="none" marker-end="url(#ma85400)"/>
+<text x="533.0" y="1433" font-size="12" fill="#a85400" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"event":"position","stepperid":1,"position":500}</text>
+<path d="M311 1452H119" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
+<text x="215.0" y="1445" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">callback</text>
+<text x="124" y="1480" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Callbacks run in a thread of their own, so they may ask the board. An event can be left out when the computer</text>
+<text x="124" y="1497" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">reads too slowly: the next one says how many (“lost”). A reply and an end are never left out.</text>
+<rect x="1080" y="96" width="376" height="246" rx="6" fill="#f1f5f7" stroke="none" stroke-width="1.4"/>
+<text x="1098" y="123" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">One key tells what a line is</text>
+<rect x="1098" y="140" width="66" height="38" rx="5" fill="#14202a" stroke="none" stroke-width="1.4"/>
+<text x="1131" y="164" font-size="13.5" fill="#fff" text-anchor="middle" font-weight="700" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">task</text>
+<text x="1176" y="155" font-size="13.5" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">request</text>
+<text x="1238.6" y="155" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">from the computer, with a qid that</text>
+<text x="1176" y="173" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">counts up and is never used twice</text>
+<rect x="1098" y="189" width="66" height="38" rx="5" fill="#1d5fa8" stroke="none" stroke-width="1.4"/>
+<text x="1131" y="213" font-size="13.5" fill="#fff" text-anchor="middle" font-weight="700" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">ok</text>
+<text x="1176" y="204" font-size="13.5" fill="#1d5fa8" text-anchor="start" font-weight="700" xml:space="preserve">reply</text>
+<text x="1223.0" y="204" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">exactly one per request,</text>
+<text x="1176" y="222" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">wakes the call that waits for it</text>
+<rect x="1098" y="238" width="66" height="38" rx="5" fill="#1c7c3c" stroke="none" stroke-width="1.4"/>
+<text x="1131" y="262" font-size="13.5" fill="#fff" text-anchor="middle" font-weight="700" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">end</text>
+<text x="1176" y="253" font-size="13.5" fill="#1c7c3c" text-anchor="start" font-weight="700" xml:space="preserve">end</text>
+<text x="1207.4" y="253" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">one per move, jog, homing, scan:</text>
+<text x="1176" y="271" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">how it ended and where the axes are</text>
+<rect x="1098" y="287" width="66" height="38" rx="5" fill="#a85400" stroke="none" stroke-width="1.4"/>
+<text x="1131" y="311" font-size="13.5" fill="#fff" text-anchor="middle" font-weight="700" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">event</text>
+<text x="1176" y="302" font-size="13.5" fill="#a85400" text-anchor="start" font-weight="700" xml:space="preserve">event</text>
+<text x="1223.0" y="302" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">has no qid, nobody asked for it,</text>
+<text x="1176" y="320" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">goes to the callbacks</text>
+<rect x="1080" y="360" width="376" height="178" rx="6" fill="#f1f5f7" stroke="none" stroke-width="1.4"/>
+<text x="1098" y="387" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">“ok”: 0 comes with one “error”</text>
+<text x="1098" y="414" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">bad_request</text>
+<text x="1210" y="414" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">makes no sense as it is</text>
+<text x="1098" y="435" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">unknown_task</text>
+<text x="1210" y="435" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">this image has no such command</text>
+<text x="1098" y="456" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">busy</text>
+<text x="1210" y="456" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">a scan or an update runs</text>
+<text x="1098" y="477" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">limit</text>
+<text x="1210" y="477" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">an end switch locks this direction</text>
+<text x="1098" y="498" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">unreachable</text>
+<text x="1210" y="498" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">the board on the bus did not answer</text>
+<text x="1098" y="519" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">estop</text>
+<text x="1210" y="519" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">the emergency stop is pressed</text>
+<rect x="1080" y="556" width="376" height="178" rx="6" fill="#f1f5f7" stroke="none" stroke-width="1.4"/>
+<text x="1098" y="583" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">“end” is one of six words</text>
+<text x="1098" y="610" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">reached</text>
+<text x="1210" y="610" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">at the target; homing: home</text>
+<text x="1098" y="631" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">stopped</text>
+<text x="1210" y="631" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">by a Stop</text>
+<text x="1098" y="652" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">limit</text>
+<text x="1210" y="652" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">an end switch closed</text>
+<text x="1098" y="673" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">replaced</text>
+<text x="1210" y="673" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">a newer command took the axis over</text>
+<text x="1098" y="694" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">timeout</text>
+<text x="1210" y="694" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">homing found no end switch</text>
+<text x="1098" y="715" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">error</text>
+<text x="1210" y="715" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">did not arrive, or no report for 3 s</text>
+<rect x="1080" y="752" width="376" height="178" rx="6" fill="#f1f5f7" stroke="none" stroke-width="1.4"/>
+<text x="1098" y="779" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">Everyday requests</text>
+<text x="1098" y="806" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">/state_get</text>
+<text x="1210" y="806" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">who are you, which protocol</text>
+<text x="1098" y="827" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">/motor_act</text>
+<text x="1210" y="827" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">move, jog, stop, scan, settings</text>
+<text x="1098" y="848" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">/motor_get</text>
+<text x="1210" y="848" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">position, moving, homed, limit</text>
+<text x="1098" y="869" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">/home_act</text>
+<text x="1210" y="869" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">drive to the end switch: there is 0</text>
+<text x="1098" y="890" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">/laser_act</text>
+<text x="1210" y="890" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">a light: LASERid, LASERval</text>
+<text x="1098" y="911" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">/can_act</text>
+<text x="1210" y="911" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">“scan”: who is on the CAN bus</text>
+<rect x="1080" y="948" width="376" height="176" rx="6" fill="#f1f5f7" stroke="none" stroke-width="1.4"/>
+<text x="1098" y="975" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">Numbers</text>
+<text x="1098" y="1002" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">Axes</text>
+<text x="1176" y="1002" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">A 0, X 1, Y 2, Z 3 (“stepperid”)</text>
+<text x="1098" y="1023" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">Position</text>
+<text x="1176" y="1023" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">absolute steps; null until the first report</text>
+<text x="1098" y="1044" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">Line</text>
+<text x="1176" y="1044" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">at most 8 KB; a line without { is a log line</text>
+<text x="1098" y="1065" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">Speed</text>
+<text x="1176" y="1065" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">921600 baud on a master, else 115200</text>
+<text x="1098" y="1086" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">No reply</text>
+<text x="1176" y="1086" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">in 1 s, for a motion 3 s: NoAnswer</text>
+<text x="1098" y="1107" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" xml:space="preserve">uc2</text>
+<text x="1176" y="1107" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">3 on every board; the master moves no other</text>
+<rect x="1080" y="1142" width="376" height="168" rx="6" fill="#f1f5f7" stroke="none" stroke-width="1.4"/>
+<text x="1098" y="1169" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">Inside UC2-REST</text>
+<text x="1098" y="1194" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">One thread reads the port and sorts by the key.</text>
+<text x="1098" y="1214" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">“ok” wakes the request with that qid.</text>
+<text x="1098" y="1234" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">“end” wakes the Move with that qid, after the</text>
+<text x="1098" y="1254" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">positions that came with it are stored.</text>
+<text x="1098" y="1274" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">“event” goes into a queue for the callbacks.</text>
+<text x="1098" y="1294" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">No loop looks for answers; a call just sleeps.</text>
+<rect x="1080" y="1328" width="376" height="170" rx="6" fill="#f1f5f7" stroke="none" stroke-width="1.4"/>
+<text x="1098" y="1355" font-size="16" fill="#14202a" text-anchor="start" font-weight="700" xml:space="preserve">On the CAN bus</text>
+<text x="1098" y="1380" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">The master writes the values (0x2000 to 0x2015),</text>
+<text x="1098" y="1400" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">an id (0x200F), then the start (0x2003, or 0x2010</text>
+<text x="1098" y="1420" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">to home). The motor board reports position, state</text>
+<text x="1098" y="1440" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">and the id of the command that they belong to, on</text>
+<text x="1098" y="1460" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">every change and once a second. A report with</text>
+<text x="1098" y="1480" font-size="12.5" fill="#14202a" text-anchor="start" font-weight="400" xml:space="preserve">the id and “over” becomes the end.</text>
+<text x="24" y="1532" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Not drawn: homing runs like a move. The numbers in the lines are examples. Every field: SERIAL_PROTOCOL.md.</text>
+</svg>

@@ -3,6 +3,8 @@
 How a host (UC2-REST, or your own program) talks to a UC2 board over its serial port.
 UC2-REST speaks it for you; `tools/flash_frame.py` and this page are for everybody else.
 
+![Six exchanges on one sheet: connect, move, stop, refused, scan, event](serial_protocol.svg)
+
 ## Lines
 
 - In both directions: one JSON object per line. A release image sends nothing else on the port; a

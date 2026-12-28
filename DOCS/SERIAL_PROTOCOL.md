@@ -184,7 +184,7 @@ Two scans run on the board itself, with the camera on its trigger pin. Both are 
 | `event` | Fields | When |
 |---|---|---|
 | `start` | | the board has started and takes requests |
-| `position` | `stepperid`, `position` | an axis came to rest that the host did not move: the gamepad did, or its motor board started again |
+| `position` | `stepperid`, `position` | an axis came to rest that the host did not move: the gamepad did. Also the first report of an axis after its motor board or this board has started |
 | `estop` | `active` | the emergency stop of this board |
 | `gpio` | `node`, `estop`, `trip`, … | an input of the GPIO node changed |
 | `cam` | `frame` | a stage scan triggered the camera |

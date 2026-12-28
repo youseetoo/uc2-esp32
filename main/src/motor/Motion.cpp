@@ -313,8 +313,8 @@ namespace Motion
         }
     }
 
-    // The host did not ask for these: an axis came to rest after a command of somebody
-    // else, or its board has started again.
+    // The host cannot know these: an axis came to rest after a command of somebody else,
+    // or its board or this one has started again.
     static void tellMovedByOthers()
     {
         static bool known[MOTOR_AXIS_COUNT] = {false};
@@ -328,7 +328,7 @@ namespace Motion
             if (!last.seen || last.report.moving || (known[axis] && last.report.position == told[axis]))
                 continue;
             const uint8_t id = last.report.commandId;
-            if (known[axis] && (id == AxisReport::ID_OTHER || id == AxisReport::ID_RESTARTED))
+            if (!known[axis] || id == AxisReport::ID_OTHER || id == AxisReport::ID_RESTARTED)
             {
                 cJSON *fields = cJSON_CreateObject();
                 cJSON_AddNumberToObject(fields, "stepperid", axis);

@@ -492,7 +492,7 @@ namespace TMCController
         getData()[mStepper]->speed = speed;
         getData()[mStepper]->isEnable = 1;
         getData()[mStepper]->isaccelerated = 0;
-        FocusMotor::startStepper(mStepper, 0);
+        FocusMotor::startStepper(mStepper);
         delay(200);
 
         int START_SGTHRS = 0;

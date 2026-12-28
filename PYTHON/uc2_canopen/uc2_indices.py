@@ -32,6 +32,7 @@ class OD:
     MOTOR_SYNC_POSITION = 0x200C
     MOTOR_SYNC_COUNT = 0x200D
     MOTOR_SYNC_LATCH_ENABLE = 0x200E
+    MOTOR_COMMAND_ID = 0x200F
 
     # HOMING — Sensorless or endstop-based homing
     HOMING_COMMAND = 0x2010
@@ -40,7 +41,7 @@ class OD:
     HOMING_TIMEOUT = 0x2013
     HOMING_ENDSTOP_RELEASE = 0x2014
     HOMING_ENDSTOP_POLARITY = 0x2015
-    HOMING_STATUS = 0x2016
+    MOTOR_REPORTED_ID = 0x2017
 
     # TMC — TMC2209 silent stepper driver configuration
     TMC_MICROSTEPS = 0x2020
@@ -220,13 +221,14 @@ OD_NAMES = {
     0x200C: 'motor_sync_position',
     0x200D: 'motor_sync_count',
     0x200E: 'motor_sync_latch_enable',
+    0x200F: 'motor_command_id',
     0x2010: 'homing_command',
     0x2011: 'homing_speed',
     0x2012: 'homing_direction',
     0x2013: 'homing_timeout',
     0x2014: 'homing_endstop_release',
     0x2015: 'homing_endstop_polarity',
-    0x2016: 'homing_status',
+    0x2017: 'motor_reported_id',
     0x2020: 'tmc_microsteps',
     0x2021: 'tmc_rms_current',
     0x2022: 'tmc_stallguard_threshold',

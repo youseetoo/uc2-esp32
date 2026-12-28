@@ -11,6 +11,7 @@
 #include "../i2c/tca9535.h"
 #endif
 #include "MotorTypes.h"
+#include "MotionReport.h"
 
 #ifdef MOTOR_CONTROLLER
 #if !defined USE_FASTACCEL && !defined USE_ACCELSTEP && !defined DIAL_CONTROLLER && !defined CAN_CONTROLLER_CANOPEN
@@ -24,25 +25,34 @@
 
 namespace FocusMotor
 {
+	// As long as one lives, no other task starts or stops a motor. Nobody may wait for
+	// homing to end meanwhile.
+	struct Hold
+	{
+		Hold();
+		~Hold();
+		Hold(const Hold &) = delete;
+	};
+
 	void setup();
 	void loop();
-	// array of MOTOR_AXIS_COUNT to keep track which motor is activated depending on the size of MOTOR_AXIS_COUNT
-	static bool isActivated[MOTOR_AXIS_COUNT] = {false};
 
-	void stopStepper(int i);
-	void startStepper(int i, int reduced);
-	void sendMotorPos(int i, int arraypos, int qid = -1);
+	// The one way to move an axis of this board. It ends whatever the axis did
+	// before, homing too. report() says from then on how far this command is.
+	void command(int axis, const MotorCommand &c);
+	AxisReport report(int axis);
+	// For the code that runs a command: it is over. Does nothing when it already was.
+	void close(int axis, MotionEnd end);
+
+	// The motor itself, for homing and the closed loop.
+	bool startStepper(int axis); // with what is in getData()[axis]; false when an end switch locks this direction
+	void stopStepper(int axis);
 	void setPosition(Stepper s, int pos);
-	void move(Stepper s, int steps, bool blocking);
 	bool isRunning(int i);
-	bool stoppedByLimit(int axis); // last move was ended (or refused) by a limit switch
-	void toggleStepper(Stepper s, bool isStop, int reduced); // reduced=> 0: full values MotorData, 1: reduced MotorDataReduced, 2: single VAlue for CAN
 	void setAutoEnable(bool enable);
 	void setEnable(bool enable);
 	void updateData(int axis); // pull motor data to the data-array
 	MotorData **getData();
-	void setData(int axis, MotorData *data);
-	void moveMotor(int32_t pos, int32_t speed, int s, bool isRelative);
 	
 	// Motor position functions
 	long getCurrentMotorPosition(int axis); // Get real-time position from FastAccelStepper

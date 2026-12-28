@@ -27,7 +27,6 @@ __attribute__ ((unused)) static const  char* config_reset_endpoint = "/config_re
 
 #ifdef HOME_MOTOR
 __attribute__ ((unused)) static const  char* home_act_endpoint = "/home_act";
-__attribute__ ((unused)) static const  char* home_get_endpoint = "/home_get";
 #endif
 
 #ifdef I2C_MASTER

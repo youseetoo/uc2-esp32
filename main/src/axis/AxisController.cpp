@@ -84,6 +84,7 @@ namespace AxisController
         uint8_t  correctRetries = 0;
         int8_t   lastMoveDir = 0;     // last commanded direction (backlash)
         bool     reversalMove = false; // widen verify tolerance for this move
+        bool     diverged = false;     // the current job ended off its target
 
         // ---- derived thresholds (from calibration scatter/backlash) ----
         int32_t  verifyTolSteps = 4;
@@ -208,12 +209,11 @@ namespace AxisController
 
     // Blocking relative move used only by the on-demand calibration routine.
     // Defined below (move-job section); used by the calibration probe moves.
-    static void issueMove(int axis, int32_t target, int32_t speed, bool isRelative,
+    static bool issueMove(int axis, int32_t target, int32_t speed, bool isRelative,
                           int32_t accel);
 
     // Acceleration for calibration probe moves. Explicit so the probes aren't
-    // stuck with whatever a previous move left behind (FocusMotor::moveMotor
-    // used to hardcode 1000, making each 500-step probe take ~1.4 s).
+    // stuck with whatever a previous move left behind.
     static constexpr int32_t kCalProbeAccel = 40000;
 
     // Delay that keeps the task watchdog fed. Calibration blocks the main loop
@@ -277,6 +277,7 @@ namespace AxisController
         a.fb.health = HEALTH_FAULT;
 #ifdef MOTOR_CONTROLLER
         FocusMotor::stopStepper(axis);
+        FocusMotor::close(axis, MotionEnd::Error);
 #endif
         AxisNotify::Event e;
         e.axis = (uint8_t)axis;
@@ -415,6 +416,7 @@ namespace AxisController
     static void notifyDivergence(int axis)
     {
         AxisState &a = g_axes[axis];
+        a.diverged = true;
         AxisNotify::Event e;
         e.axis = (uint8_t)axis;
         e.fault = (uint8_t)FAULT_DIVERGENCE;
@@ -424,16 +426,15 @@ namespace AxisController
         AxisNotify::report(e);
     }
 
-    // Issue a stepper move like FocusMotor::moveMotor, but WITHOUT clobbering the
-    // caller-configured acceleration (moveMotor hardcodes 1000). Preserves the
-    // qid set by the dispatch layer so completion reporting still works.
-    static void issueMove(int axis, int32_t target, int32_t speed, bool isRelative,
+    // Start the stepper; accel 0 keeps the acceleration of the command. False when
+    // an end switch locks this direction.
+    static bool issueMove(int axis, int32_t target, int32_t speed, bool isRelative,
                           int32_t accel)
     {
 #ifdef MOTOR_CONTROLLER
         MotorData *d = FocusMotor::getData()[axis];
         if (!d)
-            return;
+            return false;
         d->targetPosition = target;
         d->isforever = false;
         d->absolutePosition = !isRelative;
@@ -444,15 +445,16 @@ namespace AxisController
             d->acceleration = accel;
         else if (d->acceleration <= 0)
             d->acceleration = 40000;
-        FocusMotor::startStepper(axis, 0);
+        return FocusMotor::startStepper(axis);
 #else
         (void)axis; (void)target; (void)speed; (void)isRelative; (void)accel;
+        return false;
 #endif
     }
 
     // Start an open-loop absolute move, optionally with backlash feed-forward on
     // a direction reversal (CORRECT mode).
-    static void startOpenLoopMove(int axis, int32_t absTarget, int32_t speed, bool applyBacklash)
+    static bool startOpenLoopMove(int axis, int32_t absTarget, int32_t speed, bool applyBacklash)
     {
 #ifdef MOTOR_CONTROLLER
         AxisState &a = g_axes[axis];
@@ -464,9 +466,10 @@ namespace AxisController
         a.reversalMove = reversal;
         if (dir != 0)
             a.lastMoveDir = dir;
-        issueMove(axis, olTarget, speed, false /*absolute*/, 0 /*keep accel*/);
+        return issueMove(axis, olTarget, speed, false /*absolute*/, 0 /*keep accel*/);
 #else
         (void)axis; (void)absTarget; (void)speed; (void)applyBacklash;
+        return false;
 #endif
     }
 
@@ -527,7 +530,7 @@ namespace AxisController
                 if (corr > kMaxCorrectionSteps) corr = kMaxCorrectionSteps;
                 if (corr < -kMaxCorrectionSteps) corr = -kMaxCorrectionSteps;
                 issueMove(axis, corr, kCorrectionSpeed, true /*relative*/, 0 /*keep accel*/);
-                a.moveStage = MJ_CORRECTING;
+                a.moveStage = MJ_CORRECTING; // when it did not start, the verify finds out
             }
             break;
         }
@@ -544,7 +547,7 @@ namespace AxisController
 
     // Begin a SERVO move. Falls back to CORRECT-style handling if the FAS live
     // set-speed path is unavailable (e.g. AccelStep builds).
-    static void startServo(int axis, int32_t absTarget, int32_t speed)
+    static bool startServo(int axis, int32_t absTarget, int32_t speed)
     {
         AxisState &a = g_axes[axis];
         a.targetSteps = absTarget;
@@ -581,10 +584,11 @@ namespace AxisController
         }
 #endif
         a.servoActive = true; // set last: the servo task starts driving now
+        return true;
 #else
         a.correctRetries = kMaxCorrectionRetries;
-        startOpenLoopMove(axis, absTarget, speed, true);
         a.moveStage = MJ_RUNNING;
+        return startOpenLoopMove(axis, absTarget, speed, true);
 #endif
     }
 
@@ -612,8 +616,8 @@ namespace AxisController
                 float v = a.pid.compute(cur);
                 if (a.pid.isComplete())
                 {
-                    a.servoActive = false;
                     a.servoArrived = true; // loop() finalizes (stop + adopt)
+                    a.servoActive = false;
                     FAccelStep::setLiveSpeed(axis, 0);
 
                     continue;
@@ -766,6 +770,9 @@ namespace AxisController
             if (a.hasEnc)
                 EncoderMonitor::tick(axis, a.fb.rawCounts, now);
 
+#ifdef MOTOR_CONTROLLER
+            FocusMotor::Hold hold; // a Stop must not come between a check and its correction
+#endif
             // Fast blocking/stall watchdog. Skipped when the axis (or this
             // move, via {"closedloop":0}) is OPEN_LOOP: open loop means the
             // host owns responsibility for the move, so firmware must never
@@ -809,27 +816,19 @@ namespace AxisController
         AxisNotify::loop();
     }
 
-    void moveTo(int axis, int32_t targetSteps, int32_t speed, bool isAbsolute)
-    {
-        // 0xFF = "use the axis's configured mode".
-        moveToWithMode(axis, targetSteps, speed, isAbsolute, 0xFF);
-    }
-
-    void moveToWithMode(int axis, int32_t targetSteps, int32_t speed, bool isAbsolute,
-                        uint8_t modeOverride)
+    MotionEnd moveToWithMode(int axis, int32_t targetSteps, int32_t speed, uint8_t modeOverride)
     {
         if (axis < 0 || axis >= MOTOR_AXIS_COUNT)
-            return;
+            return MotionEnd::Error;
         // Refuse motion while a fault is latched (except CAL_INVALID, a warning).
         if (g_axes[axis].fb.health == HEALTH_FAULT)
         {
             log_w("moveTo ax%d refused: fault %d latched (resetAxis first)",
                      axis, g_axes[axis].fb.fault);
-            return;
+            return MotionEnd::Error;
         }
 #ifdef MOTOR_CONTROLLER
         AxisState &a = g_axes[axis];
-        int32_t absTarget = isAbsolute ? targetSteps : commandedStepsOf(axis) + targetSteps;
 
         // Per-move override wins over the axis's configured mode; it does NOT
         // change a.fb.mode, so the next plain move reverts to the axis default.
@@ -841,34 +840,46 @@ namespace AxisController
 
         // A fresh move supersedes anything in flight.
         cancelMotion(axis);
+        a.diverged = false;
+        a.targetSteps = targetSteps;
 
+        bool started;
         switch (mode)
         {
         case MODE_MONITOR:
-            a.targetSteps = absTarget;
-            startOpenLoopMove(axis, absTarget, speed, false /*no backlash FF*/);
             a.moveStage = MJ_RUNNING;
+            started = startOpenLoopMove(axis, targetSteps, speed, false /*no backlash FF*/);
             break;
         case MODE_CORRECT:
-            a.targetSteps = absTarget;
             a.correctRetries = kMaxCorrectionRetries;
-            startOpenLoopMove(axis, absTarget, speed, true /*backlash FF*/);
             a.moveStage = MJ_RUNNING;
+            started = startOpenLoopMove(axis, targetSteps, speed, true /*backlash FF*/);
             break;
         case MODE_SERVO:
-            startServo(axis, absTarget, speed);
+            started = startServo(axis, targetSteps, speed);
             break;
         case MODE_OPEN_LOOP:
         default:
-            // Keep the caller-configured acceleration (moveMotor would clobber
-            // it with its hardcoded 1000).
-            issueMove(axis, targetSteps, speed, !isAbsolute, 0 /*keep accel*/);
-            a.moveStage = MJ_IDLE;
+            started = issueMove(axis, targetSteps, speed, false /*absolute*/, 0 /*keep accel*/);
             break;
         }
+        return started ? MotionEnd::Open : MotionEnd::Limit;
 #else
-        (void)targetSteps; (void)speed; (void)isAbsolute;
+        (void)targetSteps; (void)speed;
+        return MotionEnd::Error;
 #endif
+    }
+
+    bool moveEnd(int axis, MotionEnd &end)
+    {
+        const AxisState &a = g_axes[axis];
+        if (a.activeMode == MODE_OPEN_LOOP)
+            return false;
+        if (a.moveStage != MJ_IDLE || a.servoActive || a.servoArrived)
+            end = MotionEnd::Open;
+        else
+            end = a.diverged ? MotionEnd::Error : MotionEnd::Reached;
+        return true;
     }
 
     void stop(int axis)

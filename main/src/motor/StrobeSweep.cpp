@@ -2,12 +2,11 @@
 #include "StrobeSweep.h"
 #include "StrobeSweepLogic.h"
 #include "SyncLatch.h"
-#include "FocusMotor.h"
-#include "StageScan.h"
+#include "Motion.h"
 #include "Arduino.h"
 #include "../../cJsonTool.h"
-#include "../canopen/DeviceRouter.h"
 #include "../canopen/RoutingTable.h"
+#include "../serial/Reply.h"
 #include "../serial/SerialProcess.h"
 #include "../laser/PulseOut.h"
 #include "esp_timer.h"
@@ -38,8 +37,8 @@ namespace StrobeSweep
 
     struct Outcome
     {
-        const char *error = nullptr;
-        bool aborted = false;
+        MotionEnd end = MotionEnd::Reached;
+        const char *error = nullptr; // for people, when the end is Error
         uint32_t frames = 0;
         uint32_t positions = 0;
         bool laserUsed = false;
@@ -51,8 +50,6 @@ namespace StrobeSweep
     };
 
     static L::Params s_params;
-    static volatile bool s_running = false;
-    static volatile bool s_stop = false;
     static PulseOut s_camera;
     static QueueHandle_t s_posQueue = nullptr;
     static volatile uint32_t s_frameNo = 0;      // frames triggered (TX success or local tick)
@@ -62,9 +59,6 @@ namespace StrobeSweep
     static volatile int s_axis = 1;
     static volatile uint8_t s_motorNode = 0;
     static volatile uint32_t s_trigUs = 100;
-
-    bool isRunning() { return s_running; }
-    void stop() { s_stop = true; }
 
     static void pushPosition(uint16_t n, int32_t x)
     {
@@ -123,42 +117,6 @@ namespace StrobeSweep
     }
 #endif
 
-    static void motorJson(int axis, bool stopCmd, int32_t target, int32_t speed, int32_t accel)
-    {
-        cJSON *doc = cJSON_CreateObject();
-        cJSON *motor = cJSON_AddObjectToObject(doc, "motor");
-        cJSON *steppers = cJSON_AddArrayToObject(motor, "steppers");
-        cJSON *s = cJSON_CreateObject();
-        cJSON_AddNumberToObject(s, "stepperid", axis);
-        if (stopCmd)
-        {
-            cJSON_AddNumberToObject(s, "isStop", 1);
-        }
-        else
-        {
-            cJSON_AddNumberToObject(s, "position", target);
-            cJSON_AddNumberToObject(s, "speed", speed);
-            if (accel > 0)
-                cJSON_AddNumberToObject(s, "acceleration", accel);
-            cJSON_AddNumberToObject(s, "isabs", 1);
-            cJSON_AddNumberToObject(s, "isforever", 0);
-        }
-        cJSON_AddItemToArray(steppers, s);
-        cJSON *resp = DeviceRouter::handleMotorAct(doc);
-        if (resp)
-            cJSON_Delete(resp);
-        cJSON_Delete(doc);
-    }
-
-    static bool motorArrived(int axis, int32_t target)
-    {
-        MotorData *d = FocusMotor::getData()[axis];
-        if (d == nullptr)
-            return true;
-        const int32_t err = d->currentPosition - target;
-        return d->stopped && err >= -1 && err <= 1;
-    }
-
     static void flushBatch(L::ReportBatch &b)
     {
         if (b.count == 0)
@@ -186,52 +144,39 @@ namespace StrobeSweep
         }
     }
 
+    static const UC2::RouteEntry *laserRoute(int laser)
+    {
+        const UC2::RouteEntry *r = UC2::RoutingTable::find(UC2::RouteEntry::LASER, (uint8_t)laser);
+#ifndef CAN_CONTROLLER_CANOPEN
+        if (r && r->where == UC2::RouteEntry::REMOTE)
+            return nullptr;
+#endif
+        return r && r->where != UC2::RouteEntry::OFF ? r : nullptr;
+    }
+
+    static void fail(Outcome &o, const char *error)
+    {
+        o.end = MotionEnd::Error;
+        o.error = error;
+    }
+
     static void runSweep(const L::Params &p, Outcome &o)
     {
-        const UC2::RouteEntry *mr = UC2::RoutingTable::find(UC2::RouteEntry::MOTOR, (uint8_t)p.axis);
-        if (mr == nullptr || mr->where == UC2::RouteEntry::OFF)
-        {
-            o.error = "axis has no route";
-            return;
-        }
+        const UC2::RouteEntry *mr = Motion::routeOf(p.axis);
         o.motorRemote = mr->where == UC2::RouteEntry::REMOTE;
         o.motorNode = mr->nodeId;
         o.motorSub = (uint8_t)(mr->subAxis + 1);
-
-        bool laserRemote = false;
         o.laserUsed = p.laser >= 0;
-        if (o.laserUsed)
-        {
-#ifdef LASER_CONTROLLER
-            const UC2::RouteEntry *lr = UC2::RoutingTable::find(UC2::RouteEntry::LASER, (uint8_t)p.laser);
-            if (lr == nullptr || lr->where == UC2::RouteEntry::OFF)
-            {
-                o.error = "laser id has no route";
-                return;
-            }
-            laserRemote = lr->where == UC2::RouteEntry::REMOTE;
-#else
-            o.error = "firmware built without laser support";
-            return;
-#endif
-        }
+        const bool laserRemote = o.laserUsed && laserRoute(p.laser)->where == UC2::RouteEntry::REMOTE;
 
         const bool useCan = L::needsCanSync(o.laserUsed, laserRemote, p.latch, o.motorRemote);
-#ifndef CAN_CONTROLLER_CANOPEN
-        if (useCan)
-        {
-            o.error = "remote laser or axis needs CANopen";
-            return;
-        }
-#endif
-
 #ifdef LASER_CONTROLLER
         if (o.laserUsed && p.delayUs >= 0)
         {
             StrobeRoute::Result r = StrobeRoute::configure(p.laser, true, (uint32_t)p.delayUs, (uint32_t)p.widthUs);
             if (!r.ok)
             {
-                o.error = r.error ? r.error : "strobe configuration failed";
+                fail(o, r.error ? r.error : "strobe configuration failed");
                 return;
             }
             o.strobeConfigured = true;
@@ -285,13 +230,19 @@ namespace StrobeSweep
         }
 #endif
 
-        MotorData *d = FocusMotor::getData()[p.axis];
-        const int32_t start = d ? d->currentPosition : 0;
-        if (d && p.target != start)
+        int32_t start = 0;
+        Motion::position(p.axis, start);
+        MotionEnd motion = MotionEnd::Reached; // Open while the axis moves
+        int handle = -1;
+        if (p.target != start && p.speed > 0)
         {
-            d->stopped = false; // completion is the running -> stopped edge at the target
-            d->isStop = 0;
-            motorJson(p.axis, false, p.target, p.speed, p.accel);
+            Motion::AxisCommand move;
+            move.axis = p.axis;
+            move.motor.kind = MotorCommand::Move;
+            move.motor.target = p.target;
+            move.motor.speed = p.speed;
+            move.motor.acceleration = p.accel;
+            motion = Motion::scanMove(&move, 1, handle);
         }
 
         log_i("strobesweep: axis %d %ld -> %ld at %ld steps/s, period %lu us, laser %d (%s), latch %d (%s), %s",
@@ -301,22 +252,19 @@ namespace StrobeSweep
 
         L::ReportBatch batch;
         const int64_t t0 = esp_timer_get_time();
-        const int64_t deadline = t0 + L::timeoutUs(p.maxFrames, p.periodUs, p.target - start, p.speed);
+        const int64_t deadline = t0 + L::timeoutUs(p.maxFrames, p.periodUs);
         int64_t next = t0;
         for (;;)
         {
+            if (motion == MotionEnd::Open)
+                motion = Motion::ended(handle);
+            if (motion != MotionEnd::Open && motion != MotionEnd::Reached)
+                break;
             const int64_t now = esp_timer_get_time();
-            const L::Exit e = L::exitReason(s_stop, p.maxFrames, o.frames, motorArrived(p.axis, p.target), now > deadline);
-            if (e == L::Exit::Stopped)
-            {
-                o.aborted = true;
-                break;
-            }
+            const L::Exit e = L::exitReason(Motion::scanStopped(), p.maxFrames, o.frames,
+                                            motion != MotionEnd::Open, now > deadline);
             if (e == L::Exit::Timeout)
-            {
-                o.error = "timeout before the axis reached the target";
-                break;
-            }
+                fail(o, "the frames do not get out");
             if (e != L::Exit::Continue)
                 break;
 
@@ -340,8 +288,10 @@ namespace StrobeSweep
             vTaskDelay(1);
         }
 
-        if (o.aborted)
-            motorJson(p.axis, true, 0, 0, 0);
+        if (motion == MotionEnd::Open && o.end == MotionEnd::Reached && !Motion::scanStopped())
+            motion = Motion::wait(handle); // all frames are taken, the axis goes on to its target
+        if (motion != MotionEnd::Open && motion != MotionEnd::Reached)
+            o.end = motion;
 
         // Last SYNC still leaving, last TPDO3 still arriving.
         const int64_t tailEnd = esp_timer_get_time() + 50000;
@@ -380,8 +330,8 @@ namespace StrobeSweep
         {
             StrobeRoute::Result r = StrobeRoute::configure(p.laser, false, 0, 0);
             flashes = (long)r.count;
-            if (!r.ok && o.error == nullptr)
-                o.error = r.error;
+            if (!r.ok && o.end == MotionEnd::Reached)
+                fail(o, r.error);
         }
         else if (o.laserUsed)
         {
@@ -396,50 +346,30 @@ namespace StrobeSweep
 #endif
         s_camera.end();
 
-        cJSON *j = cJSON_CreateObject();
-        cJsonTool::setJsonBool(j, "strobesweep", 1);
-        cJsonTool::setJsonInt(j, "frames", (int)o.frames);
-        cJsonTool::setJsonInt(j, "camera", (int)s_cameraPulses);
-        cJsonTool::setJsonInt(j, "flashes", (int)flashes);
-        cJsonTool::setJsonInt(j, "positions", (int)o.positions);
-        cJsonTool::setJsonInt(j, "latch", o.latchOn ? 1 : 0);
-        cJsonTool::setJsonInt(j, "strobe", (o.strobeConfigured || o.laserUsed) ? 1 : 0);
-        cJsonTool::setJsonInt(j, "aborted", o.aborted ? 1 : 0);
-        cJsonTool::setJsonInt(j, "success", L::success(o.aborted, o.error != nullptr, s_cameraPulses) ? 1 : 0);
-        cJsonTool::setJsonInt(j, "qid", p.qid);
-        if (o.error)
-            cJSON_AddStringToObject(j, "error", o.error);
-        SerialProcess::send(j);
-        log_i("strobesweep done: %lu frames, %lu camera pulses, %ld flashes, %lu positions%s%s",
+        if (s_cameraPulses == 0 && o.end == MotionEnd::Reached)
+            fail(o, "the camera got no trigger");
+        if (Motion::scanStopped())
+            o.end = MotionEnd::Stopped;
+        cJSON *fields = cJSON_CreateObject();
+        cJSON_AddNumberToObject(fields, "frames", o.frames);
+        cJSON_AddNumberToObject(fields, "camera", s_cameraPulses);
+        cJSON_AddNumberToObject(fields, "flashes", flashes);
+        cJSON_AddNumberToObject(fields, "positions", o.positions);
+        cJSON_AddNumberToObject(fields, "latch", o.latchOn ? 1 : 0);
+        cJSON_AddNumberToObject(fields, "strobe", (o.strobeConfigured || o.laserUsed) ? 1 : 0);
+        if (o.end == MotionEnd::Error && o.error)
+            cJSON_AddStringToObject(fields, "message", o.error);
+        log_i("strobesweep done: %lu frames, %lu camera pulses, %ld flashes, %lu positions, %s",
               (unsigned long)o.frames, (unsigned long)s_cameraPulses, flashes, (unsigned long)o.positions,
-              o.error ? ", error: " : "", o.error ? o.error : "");
-
-        s_running = false;
+              motionEndWord(o.end));
+        Motion::scanEnd(o.end, fields);
         vTaskDelete(NULL);
     }
 
-    static void rejectNow(const char *error, int qid)
+    cJSON *act(cJSON *o, int qid)
     {
-        cJSON *j = cJSON_CreateObject();
-        cJsonTool::setJsonBool(j, "strobesweep", 1);
-        cJsonTool::setJsonInt(j, "frames", 0);
-        cJsonTool::setJsonInt(j, "success", 0);
-        cJsonTool::setJsonInt(j, "aborted", 0);
-        cJsonTool::setJsonInt(j, "qid", qid);
-        cJSON_AddStringToObject(j, "error", error);
-        SerialProcess::send(j);
-    }
-
-    void parseJson(cJSON *doc)
-    {
-        cJSON *o = cJSON_GetObjectItem(doc, "strobesweep");
-        if (o == nullptr || !cJSON_IsObject(o))
-            return;
-        if (cJsonTool::getJsonInt(o, "stopped", 0))
-        {
-            stop();
-            return;
-        }
+        if (cJsonTool::getJsonBool(o, "stopped"))
+            return Motion::scanStop();
 
         L::Params p;
         p.axis = cJsonTool::getJsonInt(o, "axis", 1);
@@ -454,24 +384,22 @@ namespace StrobeSweep
         p.latch = cJsonTool::getJsonInt(o, "latch", 1) != 0;
         p.report = cJsonTool::getJsonInt(o, "report", 16);
         p.maxFrames = (uint32_t)max(0, cJsonTool::getJsonInt(o, "maxFrames", 0));
-        p.qid = cJsonTool::getJsonInt(o, "qid", cJsonTool::getJsonInt(doc, "qid", -1));
 
-        const char *err = L::validate(p);
-        if (err == nullptr && (s_running || StageScan::isRunning))
-            err = "busy: a strobe sweep or stage scan is running";
-        if (err)
-        {
-            log_w("strobesweep rejected: %s", err);
-            rejectNow(err, p.qid);
-            return;
-        }
+        if (const char *wrong = L::validate(p))
+            return Reply::refuse(Reply::BAD_REQUEST, "%s", wrong);
+#ifdef LASER_CONTROLLER
+        if (p.laser >= 0 && laserRoute(p.laser) == nullptr)
+            return Reply::refuse(Reply::BAD_REQUEST, "there is no laser %d", p.laser);
+#else
+        if (p.laser >= 0)
+            return Reply::refuse(Reply::BAD_REQUEST, "this firmware is built without lasers");
+#endif
+        if (cJSON *refusal = Motion::scanStart(qid, (uint16_t)(1u << p.axis)))
+            return refusal;
         s_params = p;
-        s_stop = false;
-        s_running = true;
-        if (xTaskCreate(sweepTask, "strobeSweep", 6144, NULL, 3, NULL) != pdPASS)
-        {
-            s_running = false;
-            rejectNow("could not start the sweep task", p.qid);
-        }
+        if (xTaskCreate(sweepTask, "strobeSweep", 6144, NULL, 3, NULL) == pdPASS)
+            return Reply::ok();
+        Motion::scanCancel();
+        return Reply::refuse(Reply::BUSY, "no memory for the sweep");
     }
 }

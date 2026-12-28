@@ -56,7 +56,7 @@
 #include "../message/MessageController.h"
 #endif
 #ifdef MOTOR_CONTROLLER
-#include "../motor/MotorJsonParser.h"
+#include "../motor/Motion.h"
 #endif
 #ifdef PID_CONTROLLER
 #include "../pid/PidController.h"
@@ -188,8 +188,11 @@ namespace SerialProcess
 				continue;
 			const char *task = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(request, "task"));
 			log_i("Request %s", task ? task : "without a task");
-			reply(cJsonTool::getJsonInt(request, "qid"),
-				  task ? run(task, request) : Reply::refuse(Reply::BAD_REQUEST, "a request needs a \"task\""));
+			const int qid = cJsonTool::getJsonInt(request, "qid");
+			reply(qid, task ? run(task, request) : Reply::refuse(Reply::BAD_REQUEST, "a request needs a \"task\""));
+#ifdef MOTOR_CONTROLLER
+			Motion::replied(qid);
+#endif
 			cJSON_Delete(request);
 		}
 	}

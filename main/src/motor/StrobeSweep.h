@@ -1,10 +1,10 @@
 #pragma once
 // Strobed constant-velocity sweep (master / standalone board).
 //
-// {"task":"/motor_act","strobesweep":{"axis":1,"target":250000,"speed":20000,
+// {"task":"/motor_act","qid":5,"strobesweep":{"axis":1,"target":250000,"speed":20000,
 //   "periodUs":33333,"trigUs":100,"laser":4,"delayUs":1200,"widthUs":20,
 //   "latch":1,"report":16,"maxFrames":0}}
-// {"task":"/motor_act","strobesweep":{"stopped":1}}
+// {"task":"/motor_act","qid":6,"strobesweep":{"stopped":1}}
 //
 // Per frame the camera trigger pulses and, when a laser is given, the flash
 // fires delayUs later for widthUs. If the flash or the position comes from a
@@ -14,14 +14,11 @@
 // sweep task fires everything locally.
 //
 // Reports while running: {"event":"sweep","n":[1,2,...],"x":[steps,...]}
-// Completion: {"strobesweep":true,"frames":N,"camera":N,"flashes":N|-1,
-//   "positions":N,"latch":0|1,"strobe":0|1,"aborted":0|1,"success":0|1,
-//   "qid":q[,"error":"..."]}
+// The end carries "frames", "camera" (pulses), "flashes" (-1: not known),
+//   "positions", "latch":0|1, "strobe":0|1
 #include "cJSON.h"
 
 namespace StrobeSweep
 {
-    void parseJson(cJSON *doc); // handles the "strobesweep" key of /motor_act
-    bool isRunning();
-    void stop();
+    cJSON *act(cJSON *settings, int qid); // the "strobesweep" of /motor_act; returns the body of the reply
 }

@@ -72,6 +72,7 @@ Preferences preferences;
 #endif
 #ifdef MOTOR_CONTROLLER
 #include "src/motor/FocusMotor.h"
+#include "src/motor/Motion.h"
 #include "src/motor/MotorGamePad.h"
 #include "src/motor/SyncLatch.h"
 #endif
@@ -217,12 +218,6 @@ extern "C" void looper(void *p)
 			AxisController::loop();
 		}
 #endif
-#ifdef HOME_MOTOR
-		if (runtimeConfig.home) {
-			HomeMotor::loop();
-			vTaskDelay(1);
-		}
-#endif
 #ifdef DIGITAL_IN_CONTROLLER
 		if (runtimeConfig.digitalIn) {
 			DigitalInController::loop();
@@ -272,6 +267,7 @@ extern "C" void looper(void *p)
 			FocusMotor::loop();
 			vTaskDelay(1);
 		}
+		Motion::loop(); // a CAN master may have no motors of its own
 #endif
 #ifdef I2C_MASTER
 		i2c_master::loop();

@@ -11,7 +11,7 @@ namespace AccelStep
 {
     static bool (*_externalCallForPin)(uint8_t pin, uint8_t value);
     static std::array<AccelStepper *, 4> steppers;
-    static std::array<bool ,4> taskRunning;
+    static volatile bool taskRunning[4];
     static bool power_enable = false;
 
     void setupAccelStepper();
@@ -25,5 +25,4 @@ namespace AccelStep
     void Enable(bool enable);
     void setPosition(Stepper s, int val);
     bool isRunning(int i);
-    void sendMotorPos(int i, int arraypos);
 };

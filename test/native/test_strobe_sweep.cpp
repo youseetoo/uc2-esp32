@@ -43,7 +43,8 @@ static void test_exit_rules()
     CHECK(exitReason(false, 0, 5, true, false) == Exit::Arrived);
     CHECK(exitReason(false, 10, 5, true, false) == Exit::Continue);     // maxFrames ignores arrival
     CHECK(exitReason(false, 10, 10, false, false) == Exit::FramesDone);
-    CHECK(exitReason(false, 0, 5, false, true) == Exit::Timeout);
+    CHECK(exitReason(false, 10, 5, false, true) == Exit::Timeout);
+    CHECK(exitReason(false, 0, 5, false, true) == Exit::Continue);      // a motion has no time limit
 }
 
 static void test_ticks_and_timeout()
@@ -51,8 +52,7 @@ static void test_ticks_and_timeout()
     CHECK(nextTick(0, 0, 33333) == 33333);
     CHECK(nextTick(33333, 34000, 33333) == 66666);
     CHECK(nextTick(33333, 100000, 33333) == 133333);  // fell behind: no burst
-    CHECK(timeoutUs(10, 33333, 0, 0) == 10LL * 33333 + 5000000);
-    CHECK(timeoutUs(0, 33333, -200000, 20000) == 30000000LL + 10000000);  // 10 s travel x3 + 10 s
+    CHECK(timeoutUs(10, 33333) == 10LL * 33333 + 5000000);
 }
 
 static void test_report_batch()
@@ -69,14 +69,6 @@ static void test_report_batch()
     CHECK(b.count == kMaxReport);  // more than fit are left out
 }
 
-static void test_success()
-{
-    CHECK(success(false, false, 10));
-    CHECK(!success(true, false, 10));
-    CHECK(!success(false, true, 10));
-    CHECK(!success(false, false, 0));
-}
-
 int main()
 {
     test_validation();
@@ -84,6 +76,5 @@ int main()
     test_exit_rules();
     test_ticks_and_timeout();
     test_report_batch();
-    test_success();
     FINISH("strobe sweep logic");
 }

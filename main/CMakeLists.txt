@@ -56,7 +56,6 @@ set(srcs    ${mainsrc}main.cpp
             ${mainsrc}cJSON/cJSON.h
             ${mainsrc}cJSON/cJSON_Utils.h
             ${mainsrc}src/serial/SerialProcess.cpp
-            ${mainsrc}src/qid/QidRegistry.cpp
             ${mainsrc}src/state/State.cpp
             ${mainsrc}src/config/ConfigController.cpp
             ${mainsrc}src/config/NVSConfig.cpp
@@ -164,6 +163,7 @@ endif()
 
 if(MOTOR_CONTROLLER EQUAL 1)
     list(APPEND srcs ${mainsrc}src/motor/FocusMotor.cpp)
+    list(APPEND srcs ${mainsrc}src/motor/Motion.cpp)
     list(APPEND srcs ${mainsrc}src/motor/MotorJsonParser.cpp)
     list(APPEND srcs ${mainsrc}src/motor/MotorGamePad.cpp)
     list(APPEND srcs ${mainsrc}src/motor/SyncLatch.cpp)

@@ -26,7 +26,6 @@ namespace StrobeSweepLogic
         bool latch = true;       // latch the axis position on every frame
         int report = 16;         // positions per report message
         uint32_t maxFrames = 0;  // > 0: exactly this many frames, motion or not
-        int qid = -1;
     };
 
     // nullptr when valid, otherwise a message for the host. Clamps `report`.
@@ -72,20 +71,16 @@ namespace StrobeSweepLogic
         Timeout
     };
 
+    // Without maxFrames the sweep lasts as long as the motion, however long that is.
     inline Exit exitReason(bool stopRequested, uint32_t maxFrames, uint32_t frames, bool motorArrived, bool timedOut)
     {
         if (stopRequested)
             return Exit::Stopped;
-        if (maxFrames > 0)
-        {
-            if (frames >= maxFrames)
-                return Exit::FramesDone;
-        }
-        else if (motorArrived)
-            return Exit::Arrived;
-        if (timedOut)
-            return Exit::Timeout;
-        return Exit::Continue;
+        if (maxFrames == 0)
+            return motorArrived ? Exit::Arrived : Exit::Continue;
+        if (frames >= maxFrames)
+            return Exit::FramesDone;
+        return timedOut ? Exit::Timeout : Exit::Continue;
     }
 
     // Advance one period; after falling behind, resync to now instead of
@@ -98,18 +93,10 @@ namespace StrobeSweepLogic
         return n;
     }
 
-    inline int64_t timeoutUs(uint32_t maxFrames, uint32_t periodUs, int32_t distanceSteps, int32_t speed)
+    // For maxFrames frames; they do not come when the SYNC frames do not get out.
+    inline int64_t timeoutUs(uint32_t maxFrames, uint32_t periodUs)
     {
-        if (maxFrames > 0)
-            return (int64_t)maxFrames * (int64_t)periodUs + 5000000;
-        const int64_t d = distanceSteps < 0 ? -(int64_t)distanceSteps : (int64_t)distanceSteps;
-        const int64_t travel = speed > 0 ? d * 1000000 / speed : 0;
-        return travel * 3 + 10000000;
-    }
-
-    inline bool success(bool aborted, bool error, uint32_t cameraPulses)
-    {
-        return !aborted && !error && cameraPulses > 0;
+        return (int64_t)maxFrames * (int64_t)periodUs + 5000000;
     }
 
     // Collects (frame count, position) pairs for one event "sweep".

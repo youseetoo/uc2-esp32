@@ -117,6 +117,7 @@ typedef struct {
     int32_t  x200C_motor_sync_position[4];
     uint16_t x200D_motor_sync_count[4];
     uint8_t  x200E_motor_sync_latch_enable[4];
+    uint8_t  x200F_motor_command_id[4];       // id of the motor or homing command that follows (0 = none)
     // homing
     uint8_t  x2010_homing_command[4];
     uint32_t x2011_homing_speed[4];
@@ -124,7 +125,7 @@ typedef struct {
     uint32_t x2013_homing_timeout[4];
     int32_t  x2014_homing_endstop_release[4];
     uint8_t  x2015_homing_endstop_polarity[4];
-    uint8_t  x2016_homing_status[4];          // 0=idle, 1=homing, 2=done, 3=timeout (slave->master TPDO)
+    uint8_t  x2017_motor_reported_id[4];      // id of the command x2004 belongs to (slave->master TPDO)
     // tmc
     uint16_t x2020_tmc_microsteps[4];
     uint16_t x2021_tmc_rms_current[4];
@@ -281,7 +282,6 @@ extern OD_ATTR_OD OD_t *OD;
 #define OD_HOMING_TIMEOUT           OD_RAM.x2013_homing_timeout
 #define OD_HOMING_ENDSTOP_RELEASE   OD_RAM.x2014_homing_endstop_release
 #define OD_HOMING_ENDSTOP_POLARITY  OD_RAM.x2015_homing_endstop_polarity
-#define OD_HOMING_STATUS            OD_RAM.x2016_homing_status
 #define OD_AXIS_MEASURED_STEPS      OD_RAM.x2040_axis_measured_steps
 #define OD_AXIS_POSITION_ERROR_STEPS OD_RAM.x2041_axis_position_error_steps
 #define OD_AXIS_MODE                OD_RAM.x2042_axis_mode

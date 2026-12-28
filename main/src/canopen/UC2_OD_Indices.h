@@ -32,6 +32,7 @@ constexpr uint16_t MOTOR_IS_FOREVER                         = 0x200B;
 constexpr uint16_t MOTOR_SYNC_POSITION                      = 0x200C;
 constexpr uint16_t MOTOR_SYNC_COUNT                         = 0x200D;
 constexpr uint16_t MOTOR_SYNC_LATCH_ENABLE                  = 0x200E;
+constexpr uint16_t MOTOR_COMMAND_ID                         = 0x200F;
 
 // ─── HOMING (base 0x2010) ───
 // Sensorless or endstop-based homing
@@ -42,7 +43,7 @@ constexpr uint16_t HOMING_DIRECTION                         = 0x2012;
 constexpr uint16_t HOMING_TIMEOUT                           = 0x2013;
 constexpr uint16_t HOMING_ENDSTOP_RELEASE                   = 0x2014;
 constexpr uint16_t HOMING_ENDSTOP_POLARITY                  = 0x2015;
-constexpr uint16_t HOMING_STATUS                            = 0x2016;
+constexpr uint16_t MOTOR_REPORTED_ID                        = 0x2017;
 
 // ─── TMC (base 0x2020) ───
 // TMC2209 silent stepper driver configuration

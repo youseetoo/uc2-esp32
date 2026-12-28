@@ -15,12 +15,8 @@ public:
     static cJSON* routeCommand(const char* task, cJSON* doc);
 
     // Per-command-type handlers — each consults RoutingTable::find()
-    static cJSON* handleMotorAct(cJSON* doc);
-    static cJSON* handleMotorGet(cJSON* doc);
     static cJSON* handleLaserAct(cJSON* doc);
     static cJSON* handleLaserGet(cJSON* doc);
-    static cJSON* handleHomeAct(cJSON* doc);
-    static cJSON* handleHomeGet(cJSON* doc);
     static cJSON* handleLedAct(cJSON* doc);
     static cJSON* handleLedGet(cJSON* doc);
     static cJSON* handleGalvoAct(cJSON* doc);

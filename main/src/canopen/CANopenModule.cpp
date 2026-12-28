@@ -27,9 +27,6 @@
 // Constants are declared here for compile-time verification; not yet used in logic.
 #include "UC2_OD_Indices.h"
 
-// SerialProcess is needed by the GPIO-slave TPDO2 sniffer (master-only) as
-// well as the motor-completion path below, so it's hoisted out of the
-// MOTOR_CONTROLLER block.
 #include "../serial/Protocol.h"
 #include "../serial/Reply.h"
 #include "../serial/SerialProcess.h"
@@ -37,10 +34,6 @@
 #ifdef MOTOR_CONTROLLER
 #include "../motor/FocusMotor.h"
 #include "../motor/SyncLatch.h"
-#include "../qid/QidRegistry.h"
-#endif
-#ifdef HOME_MOTOR
-#include "../home/HomeMotor.h"
 #endif
 #ifdef LASER_CONTROLLER
 #include "../laser/LaserController.h"
@@ -184,24 +177,23 @@ bool CANopenModule::sendRawFrame(uint32_t id, uint8_t dlc, const uint8_t* data)
 }
 
 // ============================================================================
-// Multi-axis satellites (pinConfig.CAN_MULTI_AXIS_SLAVE, e.g. standalone v4)
+// Reports of the motor axes of the other nodes (master)
 // ----------------------------------------------------------------------------
-// One 8-byte status frame per axis on COB-ID 0x480+node:
-//   [0] axis 0-3  [1] status (bit0 running)  [2] homing (0 idle,1 homing,2 done,
-//   3 timeout)  [3] 0x4D marker  [4..7] position, int32 little endian.
-// Master: the TWAI task stores the latest frame per (node, axis);
-// syncRpdoToModules_master diffs it against the cache like an RPDO slot.
+// Single-axis satellites: TPDO1, which RPDO1-4 put into the slots of 0x2001, 0x2004
+// and 0x2017; CO_tmr_task takes them from there.
+// Multi-axis satellites (pinConfig.CAN_MULTI_AXIS_SLAVE, e.g. standalone v4): one
+// 8-byte frame per axis on COB-ID 0x480+node, taken by the TWAI task:
+//   [0] axis 0-3  [1] status  [2] id of the command  [3] 0x4D marker
+//   [4..7] position, int32 little endian.
+// Status and id: motor/MotionReport.h.
 // ============================================================================
 static constexpr uint8_t MULTI_AXIS_MARKER = 0x4D;
+static constexpr uint8_t STATUS_TOGGLE     = 0x02; // the free bit of the status, changes every second
+static constexpr uint8_t STATUS_NONE       = 0xFF; // in a slot of 0x2004: nothing received yet
 
-// Motor status word (0x2004): bit 0 running, bit 1 heartbeat toggle (1 Hz),
-// bit 2 last move was ended by a limit switch (older satellites never set it).
-static constexpr uint8_t MOTOR_STATUS_LIMIT_STOP = 0x04;
-struct MultiAxisRaw { int32_t pos; uint8_t status; uint8_t homing; bool valid; };
 static volatile uint8_t s_maNode[CANopenModule::MULTI_AXIS_NODES] = {0};
-static MultiAxisRaw     s_maRaw[CANopenModule::MULTI_AXIS_NODES][4] = {};
-static RemoteSlaveState s_maState[CANopenModule::MULTI_AXIS_NODES][4] = {};
-static portMUX_TYPE     s_maMux = portMUX_INITIALIZER_UNLOCKED;
+static LastReport       s_axes[CANopenModule::REMOTE_SLAVE_SLOTS + CANopenModule::MULTI_AXIS_NODES * 4];
+static portMUX_TYPE     s_axesMux = portMUX_INITIALIZER_UNLOCKED;
 
 static int multiAxisIndex(uint8_t nodeId)
 {
@@ -210,53 +202,50 @@ static int multiAxisIndex(uint8_t nodeId)
     return -1;
 }
 
+static void storeReport(int index, int32_t position, uint8_t status, uint8_t commandId)
+{
+    portENTER_CRITICAL(&s_axesMux);
+    LastReport& a = s_axes[index];
+    a.report.position = position;
+    a.report.setStatus(status);
+    a.report.commandId = commandId;
+    a.atMs = millis();
+    a.seen = true;
+    portEXIT_CRITICAL(&s_axesMux);
+}
+
 // TWAI task context (master)
 static void storeMultiAxisFrame(uint8_t nodeId, const uint8_t* d)
 {
     if (d[0] >= 4 || d[3] != MULTI_AXIS_MARKER) return;
-    portENTER_CRITICAL(&s_maMux);
     int i = multiAxisIndex(nodeId);
     for (int k = 0; i < 0 && k < CANopenModule::MULTI_AXIS_NODES; k++)
         if (s_maNode[k] == 0) { s_maNode[k] = nodeId; i = k; }
-    if (i >= 0) {
-        MultiAxisRaw& r = s_maRaw[i][d[0]];
-        r.status = d[1];
-        r.homing = d[2];
-        r.pos    = (int32_t)((uint32_t)d[4] | ((uint32_t)d[5] << 8) |
-                             ((uint32_t)d[6] << 16) | ((uint32_t)d[7] << 24));
-        r.valid  = true;
-    }
-    portEXIT_CRITICAL(&s_maMux);
+    if (i < 0) return;
+    storeReport(CANopenModule::REMOTE_SLAVE_SLOTS + i * 4 + d[0],
+                (int32_t)((uint32_t)d[4] | ((uint32_t)d[5] << 8) |
+                          ((uint32_t)d[6] << 16) | ((uint32_t)d[7] << 24)),
+                d[1], d[2]);
 }
 
-bool CANopenModule::isMultiAxisNode(uint8_t nodeId) { return multiAxisIndex(nodeId) >= 0; }
-
-RemoteSlaveState* CANopenModule::remoteMotorState(uint8_t nodeId, uint8_t subAxis)
+LastReport CANopenModule::remoteAxis(uint8_t nodeId, uint8_t subAxis)
 {
-    int i = multiAxisIndex(nodeId);
-    if (i >= 0) return subAxis < 4 ? &s_maState[i][subAxis] : nullptr;
-    if (nodeId >= RPDO_FIRST_NODE && nodeId < RPDO_FIRST_NODE + REMOTE_SLAVE_SLOTS)
-        return &s_remoteSlaves[nodeId - RPDO_FIRST_NODE];
-    return nullptr;
+    const int i = multiAxisIndex(nodeId);
+    int index = -1;
+    if (i >= 0)
+        index = subAxis < 4 ? REMOTE_SLAVE_SLOTS + i * 4 + subAxis : -1;
+    else if (nodeId >= RPDO_FIRST_NODE && nodeId < RPDO_FIRST_NODE + REMOTE_SLAVE_SLOTS)
+        index = nodeId - RPDO_FIRST_NODE;
+    LastReport a;
+    if (index < 0) return a;
+    portENTER_CRITICAL(&s_axesMux);
+    a = s_axes[index];
+    portEXIT_CRITICAL(&s_axesMux);
+    return a;
 }
 
-void CANopenModule::setRemoteMotorPosition(uint8_t nodeId, uint8_t subAxis, int32_t pos)
-{
-    // Write the raw source first, then the cache, so the next feedback tick
-    // sees no difference and does not revert to a stale value.
-    int i = multiAxisIndex(nodeId);
-    if (i >= 0) {
-        if (subAxis >= 4) return;
-        portENTER_CRITICAL(&s_maMux);
-        s_maRaw[i][subAxis].pos = pos;
-        portEXIT_CRITICAL(&s_maMux);
-        s_maState[i][subAxis].motorPosition = pos;
-    } else if (nodeId >= RPDO_FIRST_NODE && nodeId < RPDO_FIRST_NODE + REMOTE_SLAVE_SLOTS) {
-        const uint8_t slot = nodeId - RPDO_FIRST_NODE;
-        OD_RAM.x2001_motor_actual_position[slot] = pos;
-        s_remoteSlaves[slot].motorPosition = pos;
-    }
-}
+static volatile bool s_remoteEstop = false;
+bool CANopenModule::remoteEstop() { return s_remoteEstop; }
 
 // 0 = not asked since that node started
 static volatile uint8_t s_nodeProtocol[128] = {0};
@@ -299,6 +288,7 @@ static void forwardGpioSlaveTpdo(uint8_t nodeId, const uint8_t* d)
 
     bool trip  = (flags & 0x01) != 0;
     bool estopFlag = (flags & 0x02) != 0;
+    s_remoteEstop = estopFlag;
 
     // Deduplicate so we only emit serial JSON on a *digital edge*.
     //
@@ -1640,7 +1630,7 @@ void CANopenModule::CO_main_task(void* arg)
         }
 
         // RPDO1-4 (TPDO1 of nodes 10-13) fill the master's slots in 0x2001/0x2004/
-        // 0x2016. A satellite publishes its OWN values in the same slots, so leaving
+        // 0x2017. A satellite publishes its OWN values in the same slots, so leaving
         // them on lets another motor's position, running and homing state overwrite
         // them and go out in this node's TPDO1 and SDO replies.
         if (runtimeConfig.isSlave()) {
@@ -2177,32 +2167,20 @@ cJSON* CANopenModule::act(cJSON* doc)
 
 // ============================================================================
 // Pending commands — posted by CO_tmr_task, consumed by loop() (main context).
-// Per-axis arrays for motors; separate structs for homing and lasers.
 // Writing 'pending = true' last acts as a commit flag (single-byte assignment is
 // atomic on Xtensa, so no dedicated mutex is needed for this simple producer-
 // consumer pattern).
 // ============================================================================
-struct PendingAxisCmd {
-    volatile bool pending = false;
-    int32_t pos   = 0;
-    int32_t speed = 0;
-    int32_t accel = 0;
-    bool    isAbs     = false;
-    bool    isStop    = false;
-    bool    isForever = false;
+#ifdef MOTOR_CONTROLLER
+// Motor and homing commands have several values and a newer one may replace one that
+// still waits, so they are copied under a lock.
+struct PendingMotorCmd {
+    bool         pending = false;
+    MotorCommand command;
 };
-static PendingAxisCmd s_axisCmds[4];
-
-struct PendingHomingCmd {
-    volatile bool pending  = false;
-    int32_t speed          = 0;
-    int8_t  direction      = 1;
-    int32_t timeout        = 5000;
-    int32_t endstopRelease = 0;
-    uint8_t polarity       = 0;
-    bool    hard           = false;  // HOMING_COMMAND == 2
-};
-static PendingHomingCmd s_homingCmds[4];
+static PendingMotorCmd s_motorCmds[4];
+static portMUX_TYPE    s_motorCmdsMux = portMUX_INITIALIZER_UNLOCKED;
+#endif
 
 struct PendingLaserCmd {
     volatile bool pending = false;
@@ -2306,32 +2284,27 @@ static void publishMultiAxisStatus()
 {
     static int32_t  lastPos[4]    = {INT32_MIN, INT32_MIN, INT32_MIN, INT32_MIN};
     static uint8_t  lastStatus[4] = {0xFF, 0xFF, 0xFF, 0xFF};
-    static uint8_t  lastHoming[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    static uint8_t  lastId[4]     = {0, 0, 0, 0};
     static uint32_t lastTxMs[4]   = {0, 0, 0, 0};
     const uint32_t now = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     for (int ax = 0; ax < 4 && ax < MOTOR_AXIS_COUNT; ax++) {
         MotorData* md = FocusMotor::getData()[ax];
         if (md == nullptr || md->stpPin < 0) continue;
-        FocusMotor::updateData(ax);
-        const int32_t pos    = md->currentPosition;
-        const uint8_t status = FocusMotor::isRunning(ax) ? 0x01u : 0x00u;
-        uint8_t homing = 0;
-#ifdef HOME_MOTOR
-        HomeData** hd = HomeMotor::getHomeData();
-        if (hd && hd[ax]) homing = hd[ax]->homeIsActive ? 1 : hd[ax]->homeResultCode;
-#endif
-        OD_RAM.x2001_motor_actual_position[ax] = pos;
+        const AxisReport r = FocusMotor::report(ax);
+        const uint8_t status = r.status();
+        OD_RAM.x2001_motor_actual_position[ax] = r.position;
         OD_RAM.x2004_motor_status_word[ax]     = status;
-        OD_RAM.x2016_homing_status[ax]         = homing;
+        OD_RAM.x2017_motor_reported_id[ax]     = r.commandId;
 
-        const bool changed = pos != lastPos[ax] || status != lastStatus[ax] || homing != lastHoming[ax];
+        const bool changed = r.position != lastPos[ax] || status != lastStatus[ax] || r.commandId != lastId[ax];
         const uint32_t age = now - lastTxMs[ax];
         if (!((changed && age >= 10) || age >= 500)) continue;
-        const uint8_t f[8] = { (uint8_t)ax, status, homing, MULTI_AXIS_MARKER,
+        const uint32_t pos = (uint32_t)r.position;
+        const uint8_t f[8] = { (uint8_t)ax, status, r.commandId, MULTI_AXIS_MARKER,
                                (uint8_t)pos, (uint8_t)(pos >> 8),
                                (uint8_t)(pos >> 16), (uint8_t)(pos >> 24) };
         if (CANopenModule::sendRawFrame(0x480 + runtimeConfig.canNodeId, 8, f)) {
-            lastTxMs[ax] = now; lastPos[ax] = pos; lastStatus[ax] = status; lastHoming[ax] = homing;
+            lastTxMs[ax] = now; lastPos[ax] = r.position; lastStatus[ax] = status; lastId[ax] = r.commandId;
         }
     }
 }
@@ -2345,34 +2318,39 @@ void CANopenModule::syncRpdoToModules_slave()
         OD_OTA_STATUS == CANOPEN_OTA_VERIFYING) return;
 
 #ifdef MOTOR_CONTROLLER
-    uint8_t cmdWord = OD_RAM.x2003_motor_command_word;
-    if (cmdWord) {
-        for (int ax = 0; ax < 4; ax++) {
-            if (cmdWord & (1u << ax)) {
-                // Move command for axis ax
-                log_i("Received motor command for axis %d: pos=%ld spd=%ld accel=%ld abs=%d forever=%d (cmdWord=0x%02x)",
-                    ax, (long)OD_RAM.x2000_motor_target_position[ax],
-                    (long)OD_RAM.x2002_motor_speed[ax],
-                    (long)OD_RAM.x2006_motor_acceleration[ax],
-                    OD_RAM.x2007_motor_is_absolute[ax] != 0,
-                    OD_RAM.x200B_motor_is_forever[ax] != 0,
-                    cmdWord);
-                s_axisCmds[ax].pos   = OD_RAM.x2000_motor_target_position[ax];
-                s_axisCmds[ax].speed = (int32_t)OD_RAM.x2002_motor_speed[ax];
-                s_axisCmds[ax].accel = (int32_t)OD_RAM.x2006_motor_acceleration[ax];
-                s_axisCmds[ax].isAbs     = OD_RAM.x2007_motor_is_absolute[ax] != 0;
-                s_axisCmds[ax].isForever = OD_RAM.x200B_motor_is_forever[ax] != 0;
-                s_axisCmds[ax].isStop    = false;
-                s_axisCmds[ax].pending   = true;  // commit last
-            }
-            if (cmdWord & (1u << (ax + 4))) {
-                log_i("Received STOP command for axis %d (cmdWord=0x%02x)", ax, cmdWord);
-                // Stop command for axis ax
-                s_axisCmds[ax].isStop  = true;
-                s_axisCmds[ax].pending = true;
-            }
+    // The master writes the values, then the id, then the command word or the homing
+    // command. The word may be written while it is read here.
+    const uint8_t cmdWord = __atomic_exchange_n(&OD_RAM.x2003_motor_command_word, (uint8_t)0, __ATOMIC_SEQ_CST);
+    for (int ax = 0; ax < 4; ax++) {
+        const uint8_t homing = OD_RAM.x2010_homing_command[ax];
+        const bool stop = cmdWord & (1u << (ax + 4));
+        if (!homing && !stop && !(cmdWord & (1u << ax))) continue;
+        MotorCommand c;
+        c.id = OD_RAM.x200F_motor_command_id[ax];
+        OD_RAM.x200F_motor_command_id[ax] = 0;
+        OD_RAM.x2010_homing_command[ax] = 0;
+        if (stop) {
+            c.kind = MotorCommand::Stop;
+        } else if (homing) {
+            const uint8_t polarity = OD_RAM.x2015_homing_endstop_polarity[ax];
+            c.kind = MotorCommand::Home;
+            c.home.speed     = (int32_t)OD_RAM.x2011_homing_speed[ax];
+            c.home.direction = OD_RAM.x2012_homing_direction[ax];
+            c.home.timeout   = (int32_t)OD_RAM.x2013_homing_timeout[ax];
+            c.home.offset    = OD_RAM.x2014_homing_endstop_release[ax];
+            c.home.polarity  = polarity <= 1 ? (int8_t)polarity : -1;
+            c.home.hard      = homing == 2;
+        } else {
+            c.kind         = OD_RAM.x200B_motor_is_forever[ax] ? MotorCommand::Jog : MotorCommand::Move;
+            c.target       = OD_RAM.x2000_motor_target_position[ax];
+            c.relative     = OD_RAM.x2007_motor_is_absolute[ax] == 0;
+            c.speed        = (int32_t)OD_RAM.x2002_motor_speed[ax];
+            c.acceleration = (int32_t)OD_RAM.x2006_motor_acceleration[ax];
         }
-        OD_RAM.x2003_motor_command_word = 0;
+        portENTER_CRITICAL(&s_motorCmdsMux);
+        s_motorCmds[ax].command = c;
+        s_motorCmds[ax].pending = true;
+        portEXIT_CRITICAL(&s_motorCmdsMux);
     }
 
     // Motor enable: detect a change and apply it to the drivers. setEnable()
@@ -2391,28 +2369,6 @@ void CANopenModule::syncRpdoToModules_slave()
         }
     }
 
-    // Throttle STALE-pending warnings: this is called from CO_tmr_task at 1ms,
-    // logging every tick floods the serial port and starves IDLE0 -> task watchdog
-    // reset. Only warn once per axis if the pending hasn't been consumed for >200 ms.
-    {
-        static uint32_t s_pendSince[4] = {0,0,0,0};
-        static uint32_t s_lastWarn[4]  = {0,0,0,0};
-        uint32_t nowMs = (uint32_t)(esp_timer_get_time() / 1000ULL);
-        for (int ax = 0; ax < 4; ax++) {
-            if (s_axisCmds[ax].pending) {
-                if (s_pendSince[ax] == 0) s_pendSince[ax] = nowMs;
-                if (nowMs - s_pendSince[ax] > 200 && nowMs - s_lastWarn[ax] > 1000) {
-                    s_lastWarn[ax] = nowMs;
-                    ESP_LOGW(TAG_CO, "STALE pending ax=%d pos=%ld spd=%ld stop=%d (cmdWord=0x%02x)",
-                             ax, (long)s_axisCmds[ax].pos, (long)s_axisCmds[ax].speed,
-                             s_axisCmds[ax].isStop, cmdWord);
-                }
-            } else {
-                s_pendSince[ax] = 0;
-                s_lastWarn[ax]  = 0;
-            }
-        }
-    }
 #endif
 
 #ifdef AXIS_CONTROLLER
@@ -2469,21 +2425,6 @@ void CANopenModule::syncRpdoToModules_slave()
                     break;
                 }
             }
-        }
-    }
-#endif
-
-#ifdef HOME_MOTOR
-    for (int ax = 0; ax < 4; ax++) {
-        if (OD_RAM.x2010_homing_command[ax]) {
-            s_homingCmds[ax].speed          = (int32_t)OD_RAM.x2011_homing_speed[ax];
-            s_homingCmds[ax].direction      = OD_RAM.x2012_homing_direction[ax];
-            s_homingCmds[ax].timeout        = (int32_t)OD_RAM.x2013_homing_timeout[ax];
-            s_homingCmds[ax].endstopRelease = OD_RAM.x2014_homing_endstop_release[ax];
-            s_homingCmds[ax].polarity       = OD_RAM.x2015_homing_endstop_polarity[ax];
-            s_homingCmds[ax].hard           = OD_RAM.x2010_homing_command[ax] == 2;
-            s_homingCmds[ax].pending        = true;
-            OD_RAM.x2010_homing_command[ax] = 0;
         }
     }
 #endif
@@ -2717,132 +2658,31 @@ void CANopenModule::syncRpdoToModules_slave()
 #endif
 }
 
-// Master: drain RPDO-written OD_RAM entries into the remote slave cache.
-// Called every 1 ms from CO_tmr_task. Detects running->stopped transitions
-// and emits async serial notifications.
-RemoteSlaveState CANopenModule::s_remoteSlaves[REMOTE_SLAVE_SLOTS] = {};
-
-#ifdef MOTOR_CONTROLLER
-// Apply one motor feedback update (position / running / homing) to the REMOTE
-// motor routes it belongs to: routes on nodeId, and - for multi-axis satellites -
-// with subAxis == matchSub. matchSub < 0: single-axis satellite, one physical
-// axis per node, every route on that node matches.
-static void applyRemoteMotorUpdate(RemoteSlaveState& slave, int32_t newPos, uint8_t newStatus,
-                                   uint8_t newHoming, uint8_t nodeId, int matchSub)
-{
-    // Skip if nothing changed AND we've already initialised
-    if (slave.seen
-        && newPos    == slave.motorPosition
-        && newStatus == slave.motorStatus
-        && newHoming == slave.homingStatus) return;
-
-    bool wasRunning = slave.seen && (slave.motorStatus & 0x01) != 0;
-    bool nowRunning = (newStatus & 0x01) != 0;
-    bool firstSeen  = !slave.seen;
-    uint8_t prevHoming = slave.seen ? slave.homingStatus : 0;
-
-    slave.motorPosition = newPos;
-    slave.motorStatus   = newStatus;
-    slave.homingStatus  = newHoming;
-    slave.lastUpdateMs  = millis();
-    slave.seen          = true;
-
-    for (uint8_t logicalAx = 0; logicalAx < MOTOR_AXIS_COUNT; logicalAx++) {
-        const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::MOTOR, logicalAx);
-        if (!route || route->where != UC2::RouteEntry::REMOTE) continue;
-        if (route->nodeId != nodeId) continue;
-        if (matchSub >= 0 && route->subAxis != matchSub) continue;
-
-        // Mirror into FocusMotor data so /motor_get keeps working
-        MotorData* md = FocusMotor::getData()[logicalAx];
-        if (md) {
-            md->currentPosition = newPos;
-            md->stopped         = !nowRunning;
-        }
-
-        // Detect running -> stopped transition -> emit position JSON
-        // (matches FocusMotor::sendMotorPos format) and report completion via QidRegistry.
-        // ImSwitch / PS4 controller path watch for {"steppers":[{...,"isDone":1}]}.
-        if (wasRunning && !nowRunning) {
-            log_i("Node %u axis %d (motor %d) DONE pos=%ld", nodeId, matchSub, logicalAx, (long)newPos);
-
-            cJSON* root = cJSON_CreateObject();
-            if (root) {
-                cJSON* stprs = cJSON_AddArrayToObject(root, "steppers");
-                cJSON* item  = cJSON_CreateObject();
-                if (stprs && item) {
-                    cJSON_AddNumberToObject(item, "stepperid", logicalAx);
-                    cJSON_AddNumberToObject(item, "position",  newPos);
-                    cJSON_AddNumberToObject(item, "isDone",    1);
-                    if (newStatus & MOTOR_STATUS_LIMIT_STOP)
-                        cJSON_AddNumberToObject(item, "hardLimit", 1);
-                    cJSON_AddItemToArray(stprs, item);
-                    cJSON_AddNumberToObject(root, "qid", md ? md->qid : -1);
-                }
-                SerialProcess::send(root);
-            }
-
-            if (md && md->qid > 0) {
-                QidRegistry::reportActionDone(md->qid);
-            }
-        }
-
-#ifdef HOME_MOTOR
-        // Remote homing-done push: the slave reports its homing phase via OD
-        // 0x2016 (0=idle,1=homing,2=done,3=timeout). When a finished result
-        // (>=2) arrives for an axis this master dispatched a home to, emit the
-        // SAME {"home":{...},"qid":N} event the LOCAL path produces, reusing
-        // HomeMotor::sendHomeDone() (reads the mirrored currentPosition and the
-        // qid cached at dispatch), and stop the master-side timeout watchdog.
-        // Gating on homeIsActive avoids spurious events from a slave that homed
-        // on its own and guarantees a single report per run.
-        HomeData** hd = HomeMotor::getHomeData();
-        // Mirror the result for HomeMotor::isHomed(). The satellite holds it in
-        // RAM only, so it drops to 0 here when that node restarts.
-        if (hd && hd[logicalAx]) hd[logicalAx]->homeResultCode = newHoming >= 2 ? newHoming : 0;
-        if (md && newHoming >= 2 && newHoming != prevHoming) {
-            if (hd && hd[logicalAx] && hd[logicalAx]->homeIsActive) {
-                const char* hstatus = (newHoming == 3) ? "timeout" : "done";
-                log_i("Remote home %s: node %u (motor %d) pos=%ld",
-                      hstatus, nodeId, logicalAx, (long)newPos);
-                HomeMotor::sendHomeDone(logicalAx, hstatus);  // reads md->currentPosition + hd->qid
-                hd[logicalAx]->homeIsActive = false;
-                md->isHoming = false;
-            }
-        }
-#endif
-
-        if (firstSeen) {
-            log_i("Node %u (motor %d) FIRST SEEN pos=%ld running=%d",
-                  nodeId, logicalAx, (long)newPos, (int)nowRunning);
-        }
-    }
-}
-#endif
-
+// Master: take what the RPDOs wrote for the single-axis satellites. Called every 1 ms
+// from CO_tmr_task, the task that also runs the RPDOs, so the three values of a slot
+// belong together. A node changes its status at least once a second (STATUS_TOGGLE):
+// a slot that stays the same is a node that is silent.
 void CANopenModule::syncRpdoToModules_master()
 {
 #ifdef MOTOR_CONTROLLER
-    // Single-axis satellites: RPDO slot k = TPDO1 of node RPDO_FIRST_NODE + k
-    for (uint8_t slot = 0; slot < REMOTE_SLAVE_SLOTS; slot++) {
-        const uint8_t node = RPDO_FIRST_NODE + slot;
-        if (multiAxisIndex(node) >= 0) continue;   // that node reports per axis
-        applyRemoteMotorUpdate(s_remoteSlaves[slot],
-                               OD_RAM.x2001_motor_actual_position[slot],
-                               OD_RAM.x2004_motor_status_word[slot],
-                               OD_RAM.x2016_homing_status[slot], node, -1);
+    static int32_t lastPos[REMOTE_SLAVE_SLOTS];
+    static uint8_t lastStatus[REMOTE_SLAVE_SLOTS];
+    static uint8_t lastId[REMOTE_SLAVE_SLOTS];
+    static bool    started = false;
+    if (!started) {
+        started = true;
+        memset(lastStatus, STATUS_NONE, sizeof(lastStatus));
+        memset(OD_RAM.x2004_motor_status_word, STATUS_NONE, sizeof(OD_RAM.x2004_motor_status_word));
+        return;
     }
-    // Multi-axis satellites: one status frame per axis on 0x480+node
-    for (int i = 0; i < MULTI_AXIS_NODES; i++) {
-        const uint8_t node = s_maNode[i];
-        if (node == 0) continue;
-        for (uint8_t ax = 0; ax < 4; ax++) {
-            portENTER_CRITICAL(&s_maMux);
-            const MultiAxisRaw r = s_maRaw[i][ax];
-            portEXIT_CRITICAL(&s_maMux);
-            if (!r.valid) continue;
-            applyRemoteMotorUpdate(s_maState[i][ax], r.pos, r.status, r.homing, node, ax);
-        }
+    for (uint8_t slot = 0; slot < REMOTE_SLAVE_SLOTS; slot++) {
+        const int32_t pos    = OD_RAM.x2001_motor_actual_position[slot];
+        const uint8_t status = OD_RAM.x2004_motor_status_word[slot];
+        const uint8_t id     = OD_RAM.x2017_motor_reported_id[slot];
+        if (status == STATUS_NONE || multiAxisIndex(RPDO_FIRST_NODE + slot) >= 0) continue;
+        if (pos == lastPos[slot] && status == lastStatus[slot] && id == lastId[slot]) continue;
+        lastPos[slot] = pos; lastStatus[slot] = status; lastId[slot] = id;
+        storeReport(slot, pos, status, id);
     }
 #endif
 }
@@ -2874,68 +2714,27 @@ void CANopenModule::syncModulesToTpdo()
     if (pinConfig.CAN_MULTI_AXIS_SLAVE) {
         publishMultiAxisStatus();
     } else {
-    int localAxis = (int)pinConfig.REMOTE_MOTOR_AXIS_ID;
-    FocusMotor::updateData(localAxis);
-    MotorData* md = FocusMotor::getData()[localAxis];
-    if (md == nullptr) return;
-
-    bool isRunning = FocusMotor::isRunning(localAxis);
-    int32_t newPos = md->currentPosition;
-    uint8_t newStatus = isRunning ? 0x01u : 0x00u;
-    if (FocusMotor::stoppedByLimit(localAxis)) newStatus |= MOTOR_STATUS_LIMIT_STOP;
-
-    // Heartbeat toggle: flip bit 1 of statusWord every 1 s so that the
-    // master's RPDO consumer always sees a data change and refreshes
-    // lastUpdateMs, even when the motor is idle. Bit 0 = running (semantic),
-    // bit 1 = heartbeat toggle (ignored by master when evaluating running).
-    static uint8_t  s_heartbeatToggle = 0;
-    static uint32_t s_lastKeepaliveMs = 0;
-    uint32_t nowMs = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-    if ((nowMs - s_lastKeepaliveMs) >= 1000) {
-        s_heartbeatToggle ^= 0x02;  // toggle bit 1
-        s_lastKeepaliveMs  = nowMs;
-    }
-    newStatus |= s_heartbeatToggle;
-
-    // Homing phase, pushed alongside motor state so the master can fire an async
-    // home-done event (see syncRpdoToModules_master). 0=idle,1=homing,2=done,3=timeout.
-    // Latched in HomeMotor::sendHomeDone()/cleared in startHome(), so a finished
-    // result stays readable until the next run even though homeIsActive flips off.
-    uint8_t newHoming = 0;
-#ifdef HOME_MOTOR
-    {
-        HomeData** hd = HomeMotor::getHomeData();
-        if (hd && hd[localAxis])
-            newHoming = hd[localAxis]->homeIsActive ? 1 : hd[localAxis]->homeResultCode;
-    }
-#endif
+    const int localAxis = (int)pinConfig.REMOTE_MOTOR_AXIS_ID;
+    const AxisReport r = FocusMotor::report(localAxis);
+    const uint32_t nowMs = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    const uint8_t status = r.status() | ((nowMs / 1000) % 2 ? STATUS_TOGGLE : 0);
 
     static int32_t s_lastPos    = INT32_MIN;
-    static uint8_t s_lastStatus = 0xFF;
-    static uint8_t s_lastHoming = 0xFF;
-
-    if (newPos != s_lastPos || newStatus != s_lastStatus || newHoming != s_lastHoming) {
+    static uint8_t s_lastStatus = STATUS_NONE;
+    static uint8_t s_lastId     = 0;
+    if (r.position != s_lastPos || status != s_lastStatus || r.commandId != s_lastId) {
         for (int ax = 0; ax < 4; ax++) {
-            OD_RAM.x2001_motor_actual_position[ax] = newPos;
-            OD_RAM.x2004_motor_status_word[ax]     = newStatus;
-            OD_RAM.x2016_homing_status[ax]         = newHoming;
+            OD_RAM.x2001_motor_actual_position[ax] = r.position;
+            OD_RAM.x2004_motor_status_word[ax]     = status;
+            OD_RAM.x2017_motor_reported_id[ax]     = r.commandId;
         }
-        s_lastPos    = newPos;
-        s_lastStatus = newStatus;
-        s_lastHoming = newHoming;
+        s_lastPos    = r.position;
+        s_lastStatus = status;
+        s_lastId     = r.commandId;
 
         // Request TPDO1 transmission on next CO_process_TPDO cycle
         if (CO != NULL && CO->TPDO != NULL) {
             CO_TPDOsendRequest(&CO->TPDO[0]);
-        }
-
-        static uint32_t s_lastSyncLogMs = 0;
-        if (nowMs - s_lastSyncLogMs >= 1000) {
-            s_lastSyncLogMs = nowMs;
-            /*
-            (TAG_CO, "syncModulesToTpdo: local-ax%d pos=%ld running=%d -> TPDO1",
-                     localAxis, (long)newPos, (int)isRunning);
-                     */
         }
     }
 
@@ -3060,111 +2859,14 @@ void CANopenModule::loop()
         }
     }
 
-    // Master: slave state is pushed via TPDO -> RPDO (see syncRpdoToModules_master).
-    // No SDO polling needed. /motor_get reads from s_remoteSlaves cache.
-
 #ifdef MOTOR_CONTROLLER
-    // Dispatch pending motor move/stop commands (per OD axis).
-    // runtimeConfig.canMotorAxis remaps the OD axis index (as written by the master) to
-    // the local FocusMotor axis that has the physical stepper wired up.
-    // Example: master always writes OD-axis 0; slave motor is at FocusMotor index 1 →
-    //          canMotorAxis = 1.
+    // Run the motor and homing commands that syncRpdoToModules_slave() posted.
     for (int ax = 0; ax < 4; ax++) {
-        if (!s_axisCmds[ax].pending) continue;
-        s_axisCmds[ax].pending = false;
-        // Single-axis satellite: pinConfig.REMOTE_MOTOR_AXIS_ID is the physical
-        // stepper. Multi-axis satellite: OD axis k drives local axis k.
-        int localAxis = localAxisFor(ax);
-        if (FocusMotor::getData()[localAxis] == nullptr) {
-            ESP_LOGW(TAG_CO, "Motor dispatch: OD-ax%d -> local-ax%d is null; check REMOTE_MOTOR_AXIS_ID", ax, localAxis);
-            continue;
-        }
-        MotorData* m = FocusMotor::getData()[localAxis];
-#ifdef HOME_MOTOR
-        // TODO: Think about this:  Don't let CAN-delivered motor commands (e.g. PS4 joystick PSx packets
-        // streamed continuously from the master) preempt an active homing run.
-        // Drop them silently so the homing state machine retains exclusive
-        // control of the axis.
-        HomeData** hdAll = HomeMotor::getHomeData();
-        if (hdAll && hdAll[localAxis] && hdAll[localAxis]->homeIsActive) {
-            // NOTE: we intentionally do NOT drop motor commands during homing.
-            // The host must ALWAYS be able to stop the motor (a CAN STOP has to
-            // get through), so blocking motor_act here is not acceptable. Moves
-            // that arrive mid-home are allowed through as well.
-            log_d("Motor cmd for axis %d arrived during homing - passing through (STOP must always work)", localAxis);
-        }
-#endif
-        if (s_axisCmds[ax].isStop) {
-            m->isStop    = true;
-            m->isforever = false;
-            log_i("Dispatch motor STOP OD-ax%d -> local-ax%d", ax, localAxis);
-            // Use stopStepper(); calling startStepper() with target=0,isforever=false
-            // makes FAS attempt move(0) which never starts -> "motor never got going".
-            FocusMotor::stopStepper(localAxis);
-        } else {
-            m->targetPosition   = s_axisCmds[ax].pos;
-            m->speed            = s_axisCmds[ax].speed;
-            m->absolutePosition = s_axisCmds[ax].isAbs;
-            m->isforever        = s_axisCmds[ax].isForever;
-            m->isStop           = false;
-            m->stopped          = false;
-            // Use received acceleration; keep existing value if non-zero; fall back to 40000
-            if (s_axisCmds[ax].accel > 0)
-                m->acceleration = s_axisCmds[ax].accel;
-            else if (m->acceleration <= 0)
-                m->acceleration = 40000;
-            /*
-            log_i("Dispatch motor OD-ax%d -> local-ax%d: pos=%ld spd=%ld accel=%ld abs=%d",
-                     ax, localAxis, (long)m->targetPosition, (long)m->speed,
-                     (long)m->acceleration, m->absolutePosition);
-            */
-#ifdef AXIS_CONTROLLER
-            // Closed-loop dispatch (design v2): when the axis is in a feedback
-            // mode, hand the bounded move to AxisController (MONITOR divergence
-            // check / CORRECT verify+retry / SERVO PID). Forever/jog moves stay
-            // on the plain open-loop path.
-            if (!m->isforever &&
-                AxisController::getFeedback(localAxis).mode != MODE_OPEN_LOOP) {
-                AxisController::moveToWithMode(localAxis, m->targetPosition, m->speed,
-                                               m->absolutePosition, 0xFF /*axis mode*/);
-                continue;
-            }
-#endif
-            FocusMotor::startStepper(localAxis, 0);
-            static uint32_t dispatchN[4] = {0,0,0,0};
-            if (s_axisCmds[ax].pending) {
-                dispatchN[ax]++;
-                ESP_LOGW(TAG_CO, "DISPATCH #%u ax=%d -> startStepper(%d)", dispatchN[ax], ax, localAxis);
-            }
-        }
-    }
-
-#endif
-
-#ifdef HOME_MOTOR
-    // Dispatch pending homing commands
-    for (int ax = 0; ax < 4; ax++) {
-        if (!s_homingCmds[ax].pending) continue;
-        s_homingCmds[ax].pending = false;
-
-        // Map OD axis to local physical axis (same as motor moves)
-        int localAxis = localAxisFor(ax);
-        if (FocusMotor::getData()[localAxis] == nullptr) {
-            ESP_LOGW(TAG_CO, "Homing dispatch: OD-ax%d -> local-ax%d is null; check REMOTE_MOTOR_AXIS_ID", ax, localAxis);
-            continue;
-        }
-
-        int maxSpeed = s_homingCmds[ax].speed > 0 ? s_homingCmds[ax].speed * 2 : 1000;
-        HomeMotor::startHome(localAxis,
-            (int)s_homingCmds[ax].timeout,
-            (int)s_homingCmds[ax].speed,
-            maxSpeed,
-            (int)s_homingCmds[ax].direction,
-            (int)s_homingCmds[ax].polarity,
-            (int)s_homingCmds[ax].endstopRelease,
-            0  /* qid */,
-            s_homingCmds[ax].hard); // TODO: we need to keep track of the qid to now if its still alive/busy
-            // TODO: How about the stop command? We currently ignore it and just let the homing run until completion or timeout. We could add a "isStop" flag to PendingHomingCmd and check it here to allow stopping an ongoing homing operation.
+        portENTER_CRITICAL(&s_motorCmdsMux);
+        const PendingMotorCmd p = s_motorCmds[ax];
+        s_motorCmds[ax].pending = false;
+        portEXIT_CRITICAL(&s_motorCmdsMux);
+        if (p.pending) FocusMotor::command(localAxisFor(ax), p.command);
     }
 #endif
 

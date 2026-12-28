@@ -76,11 +76,6 @@ namespace AccelStep
           Motor related settings
         */
 
-        for (int i = 0; i < taskRunning.size(); i++)
-        {
-            taskRunning[i] = false;
-        }
-
         if (pinConfig.MOTOR_A_STEP > -1)
         {
 #ifdef USE_TCA9535
@@ -164,6 +159,16 @@ namespace AccelStep
         poweroff(true);
     }
 
+    // Ends the motor's task. A start after this finds it gone and creates a new one.
+    static void leaveTask(int i)
+    {
+        getData()[i]->stopped = true;
+        while (taskRunning[i])
+            vTaskDelay(1);
+        // forget the speed, or the next move starts with it
+        steppers[i]->setCurrentPosition(steppers[i]->currentPosition());
+    }
+
     void startAccelStepper(int i)
     {
         if (i < 0 || i >= (int)steppers.size() || !steppers[i]) {
@@ -172,6 +177,12 @@ namespace AccelStep
         }
         MotorData *d = getData()[i];
         if (!d) { log_e("startAccelStepper: null MotorData %d", i); return; }
+
+        // Only a jog takes over a new speed while it runs
+        static bool jogs[4] = {false};
+        if (taskRunning[i] && !(jogs[i] && d->isforever))
+            leaveTask(i);
+        jogs[i] = d->isforever;
 
         // Mode selection:
         //   forever            -> constant speed, no target  (runSpeed loop)
@@ -266,8 +277,9 @@ namespace AccelStep
         if (fn && !taskRunning[i]) {
             taskRunning[i] = true;
             // Full DEFAULT priority (not -1) for stable step timing
-            xTaskCreatePinnedToCore(fn, name, pinConfig.MOTOR_TASK_STACKSIZE, NULL,
-                                    pinConfig.DEFAULT_TASK_PRIORITY, NULL, 0);
+            if (xTaskCreatePinnedToCore(fn, name, pinConfig.MOTOR_TASK_STACKSIZE, NULL,
+                                        pinConfig.DEFAULT_TASK_PRIORITY, NULL, 0) != pdPASS)
+                taskRunning[i] = false;
         }
     }
 
@@ -280,25 +292,17 @@ namespace AccelStep
     void stopAccelStepper(int i)
     {
         log_i("stop stepper %i", i);
-        if (i < 0 || i >= (int)steppers.size()) return;
-        if (steppers[i]) steppers[i]->stop();
+        if (i < 0 || i >= (int)steppers.size() || !steppers[i]) return;
+        leaveTask(i);
         MotorData *d = getData()[i];
-        if (d) {
-            d->isforever = false;
-            d->speed = 0;
-            if (steppers[i]) d->currentPosition = steppers[i]->currentPosition();
-            d->stopped = true;
-        }
-        // taskRunning is cleared by the task itself when it exits its while-loop
+        d->isforever = false;
+        d->speed = 0;
+        d->currentPosition = steppers[i]->currentPosition();
     }
 
     bool isRunning(int stepperid)
     {
-        if (steppers[stepperid] == nullptr)
-            return false;
-
-        AccelStepper *s = steppers[stepperid];
-        return s->isRunning();
+        return stepperid >= 0 && stepperid < 4 && taskRunning[stepperid];
     }
 
     void driveMotorLoop(int stepperid)
@@ -361,13 +365,7 @@ namespace AccelStep
 
         log_i("Stop Task %d (targetReached=%d)", stepperid, (int)targetReached);
         poweroff(false);
-        taskRunning[stepperid] = false;
-
-        // Notify upper layer so QID is reported done. Slave's FocusMotor::loop
-        // doesn't always observe the stop window in time on a single-axis node.
-        if (targetReached)
-            FocusMotor::stopStepper(stepperid);
-
+        taskRunning[stepperid] = false; // FocusMotor::loop() takes it from here
         vTaskDelete(NULL);
     }
 

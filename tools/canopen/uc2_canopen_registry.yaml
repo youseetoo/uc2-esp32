@@ -123,12 +123,15 @@ modules:
         sub_indices: 4
         default: 0
         bitfield:
-          bit0: "is_running"
+          bit0: "moving"
           bit1: "heartbeat_toggle"
-          bit2: "stopped_by_limit"
-        description: "Per-axis status (bit 0 running, bit 1 1 Hz toggle, bit 2 last move ended by a limit switch). TPDO-broadcast on change."
+          bit2_4: "end of the command: 0 open, 1 reached, 2 stopped, 3 limit, 4 timeout, 5 error, 6 replaced"
+          bit5: "end switch on the plus side locks this direction"
+          bit6: "end switch on the minus side locks this direction"
+          bit7: "homed since the node started"
+        description: "Per-axis state, written by AxisReport::status() in motor/MotionReport.h. Belongs to the command named by 0x2017. TPDO-broadcast on change."
         pdo: tpdo1
-        cpp_field: "focusMotor->getStatusBits(axis)"
+        cpp_field: "FocusMotor::report(axis)"
 
       - index: 0x2005
         name: motor_enable
@@ -225,6 +228,15 @@ modules:
         default: 0
         description: "Strobed sweep: 1 = latch the position on every SYNC and send TPDO3; writing 1 resets the count."
 
+      - index: 0x200F
+        name: motor_command_id
+        type: U8
+        access: rw
+        sub_indices: 4
+        default: 0
+        description: "Id of the motor or homing command that follows (16..254). Written before the command word; the node takes it with the command and clears it. 0 = no id."
+        sdo_only: true
+
   # ==========================================================================
   # HOMING — 0x2010-0x201F
   # ==========================================================================
@@ -290,20 +302,13 @@ modules:
         description: "0=normally low, 1=normally high"
         sdo_only: true
 
-      - index: 0x2016
-        name: homing_status
+      - index: 0x2017
+        name: motor_reported_id
         type: U8
         access: ro
         sub_indices: 4
         default: 0
-        bitfield:
-          value0: "idle"
-          value1: "homing"
-          value2: "done"
-          value3: "timeout"
-        description: "Per-axis homing phase. TPDO-broadcast on change so the master
-          can fire an async {\"home\":{...},\"qid\":N} event when a remote slave
-          finishes homing — mirroring the LOCAL HomeMotor::sendHomeDone path."
+        description: "Id of the command the status word 0x2004 belongs to: 0 = not from the bus (gamepad, buttons), 255 = none since the node started."
         pdo: tpdo1
 
   # ==========================================================================
@@ -1630,11 +1635,11 @@ pdo_mapping:
     transmission_type: 254
     event_timer_ms: 100             # max stale time — slave pushes at least every 100ms
     inhibit_time_ms: 5              # min gap between pushes (5ms)
-    description: "Motor actual position + status + homing status — slave PUSHES on change"
+    description: "Motor actual position + status + id of the command it belongs to — slave PUSHES on change"
     mappings:
       - {index: 0x2001, sub: 1, bits: 32}    # actual position axis 1
       - {index: 0x2004, sub: 1, bits: 8}     # status word axis 1
-      - {index: 0x2016, sub: 1, bits: 8}     # homing status axis 1
+      - {index: 0x2017, sub: 1, bits: 8}     # command id axis 1
 
   tpdo2:
     cob_id: "0x280 + node_id"

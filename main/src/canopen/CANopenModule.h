@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "cJSON.h"
 #include "PinConfig.h"
+#include "../motor/MotionReport.h"
 
 #ifdef CAN_CONTROLLER_CANOPEN
 
@@ -19,16 +20,6 @@ extern "C" {
 #include <CANopen.h>
 #include "OD.h"
 }
-
-// Cached state of a remote slave, populated by RPDO consumers on the master.
-// Read by handleMotorGet / async serial notifications. Zero SDO traffic.
-struct RemoteSlaveState {
-    int32_t  motorPosition;     // last known position from TPDO
-    uint8_t  motorStatus;       // bit 0 = running
-    uint8_t  homingStatus;      // last homing phase from TPDO (OD 0x2016): 0=idle,1=homing,2=done,3=timeout
-    uint32_t lastUpdateMs;      // millis() when the cache was last written
-    bool     seen;              // has this slave EVER pushed a TPDO?
-};
 
 class CANopenModule {
 public:
@@ -103,23 +94,19 @@ public:
     // (no-op if CO/em not ready). The master converts inbound EMCY to JSON.
     static void emitAxisEmcy(uint8_t axis, uint8_t fault, int32_t posErrSteps);
 
-    // Remote motor cache — master only.
-    // Single-axis satellites: RPDO1-4 listen on the TPDO1 of nodes 10-13
+    // Master only. Single-axis satellites: RPDO1-4 listen on the TPDO1 of nodes 10-13
     // (COB 0x18A-0x18D, fixed in OD.c), so slot k = node RPDO_FIRST_NODE + k.
     // Multi-axis satellites: one status frame per axis on COB 0x480+node.
     static constexpr uint8_t REMOTE_SLAVE_SLOTS = 4;
     static constexpr uint8_t RPDO_FIRST_NODE    = 10;
     static constexpr uint8_t MULTI_AXIS_NODES   = 4;
-    static RemoteSlaveState s_remoteSlaves[REMOTE_SLAVE_SLOTS];
-    // Cached state of the motor axis subAxis on node nodeId (nullptr if unknown).
-    static RemoteSlaveState* remoteMotorState(uint8_t nodeId, uint8_t subAxis);
-    // Overwrite the cached position (e.g. after an SDO read) without the next
-    // feedback tick reverting it.
-    static void setRemoteMotorPosition(uint8_t nodeId, uint8_t subAxis, int32_t pos);
-    static bool isMultiAxisNode(uint8_t nodeId);
+    // A node reports at least once a second.
+    static LastReport remoteAxis(uint8_t nodeId, uint8_t subAxis);
     // The protocol number of a node (serial/Protocol.h); 1: older than the number
     // itself. 0: no answer. Asked once per start of the node.
     static uint8_t protocolOf(uint8_t nodeId);
+    // The emergency stop input of the GPIO node, as it last reported it.
+    static bool remoteEstop();
 
 private:
     static void CAN_ctrl_task(void* arg);

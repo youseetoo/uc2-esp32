@@ -97,6 +97,7 @@ Preferences preferences;
 #endif
 #ifdef CAN_CONTROLLER_CANOPEN
 #include "src/canopen/CANopenModule.h"
+#include "src/canopen/CanOpenOTA.h"
 CANopenModule canopenModule;
 #endif
 #ifdef GPIO_CAN_SLAVE_CONTROLLER
@@ -795,6 +796,9 @@ extern "C" void app_main(void)
 		log_i("NVS flash initialized");
 	}
 	ESP_ERROR_CHECK(ret);
+#if defined(CAN_CONTROLLER_CANOPEN) && !defined(CANOPEN_OTA_NO_RECEIVER)
+	CanOpenOTA::beginProbation(); // first, so that an image that crashes further down is given up
+#endif
 	// read if boot went well from preferences // TODO: Some ESPs have this problem apparently... not sure why
 	log_i("Reading boot preferences");
 	preferences.begin("boot_prefs", false);

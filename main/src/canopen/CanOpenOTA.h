@@ -41,6 +41,16 @@ enum CanOpenOtaError : uint8_t {
 
 namespace CanOpenOTA {
 
+// An image that came over CAN is on probation until it has been on the bus; else the board goes back
+// to the image before. The bootloaders in the field cannot do that, and an update over CAN does not
+// replace them.
+
+/** Call as soon as NVS works. An image that did not get through its first starts is given up here. */
+void beginProbation();
+
+/** Call from the main loop with the time of the last frame another node acknowledged. */
+void checkProbation(uint32_t lastTxOkMs);
+
 /**
  * @brief Register OD extension callbacks for OTA entries.
  * Call once after CO_CANopenInit() completes.

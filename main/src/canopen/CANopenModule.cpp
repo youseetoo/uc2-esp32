@@ -141,6 +141,7 @@ static SemaphoreHandle_t s_sdoMutex = NULL;
 // fast-fail SDO writes when the bus is unhealthy — avoids burning ~500 ms
 // per write timeout when the cable is unplugged.
 static volatile uint32_t s_lastBusErrorMs = 0;
+static volatile uint32_t s_lastTxOkMs = 0;   // a frame of ours that another node acknowledged
 
 // Per-node liveness timestamp, indexed by CANopen nodeId (1..127).
 // Updated from the TWAI RX drain on any frame whose source nodeId matches
@@ -480,7 +481,10 @@ void CANopenModule::CAN_ctrl_task(void* arg)
 
         // Strobed sweep: the end of our own SYNC frame is the camera trigger
         // instant. Handle it before anything else in this iteration.
-        if (alerts & TWAI_ALERT_TX_SUCCESS) SyncHook::onTxSuccess();
+        if (alerts & TWAI_ALERT_TX_SUCCESS) {
+            SyncHook::onTxSuccess();
+            s_lastTxOkMs = millis();
+        }
         if (alerts & TWAI_ALERT_TX_FAILED)  SyncHook::onTxFailed();
 
         // RX: drain TWAI FIFO into CAN_RX_queue (for CANopenNode to process)
@@ -3109,6 +3113,9 @@ void CANopenModule::setup()
 
 void CANopenModule::loop()
 {
+#ifndef CANOPEN_OTA_NO_RECEIVER
+    CanOpenOTA::checkProbation(s_lastTxOkMs);
+#endif
     // NMT state monitoring
     if (CO != NULL && CO->NMT != NULL) {
         static uint8_t prevState = 0xFF;

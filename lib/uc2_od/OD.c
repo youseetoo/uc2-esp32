@@ -328,7 +328,7 @@ typedef struct {
     OD_obj_var_t    o_260F_galvo_camera_trigger_mode;
     OD_obj_var_t    o_2610_galvo_points_data;
     OD_obj_array_t  o_2611_galvo_circle;
-    /* UC2 system (0x2500-0x250A) */
+    /* UC2 system (0x2500-0x250B) */
     OD_obj_var_t    o_2500_firmware_version_string;
     OD_obj_var_t    o_2501_board_name;
     OD_obj_var_t    o_2503_uptime_seconds;
@@ -338,6 +338,7 @@ typedef struct {
     OD_obj_var_t    o_2508_build_timestamp;
     OD_obj_var_t    o_2509_mac_address;
     OD_obj_var_t    o_250A_commanded_node_id;
+    OD_obj_var_t    o_250B_protocol;
     /* UC2 LED panel display (0x2A00-0x2A01) */
     OD_obj_var_t    o_2A00_display_json;
     OD_obj_var_t    o_2A01_display_state;
@@ -947,6 +948,11 @@ static CO_PROGMEM ODObjs_t ODObjs = {
         .attribute = ODA_SDO_RW,
         .dataLength = 1
     },
+    .o_250B_protocol = {
+        .dataOrig = &OD_RAM.x250B_protocol,
+        .attribute = ODA_SDO_R,
+        .dataLength = 1
+    },
     /* -----------------------------------------------------------------------
      * UC2 LED panel display (0x2A00-0x2A01), node 32. The master writes the display
      * object as JSON text to 0x2A00 (DOMAIN, at most 1000 bytes; the panel node's
@@ -1138,6 +1144,7 @@ static OD_ATTR_OD OD_entry_t ODList[] = {
     {0x2508, 0x01, ODT_VAR, &ODObjs.o_2508_build_timestamp,            NULL},
     {0x2509, 0x01, ODT_VAR, &ODObjs.o_2509_mac_address,                NULL},
     {0x250A, 0x01, ODT_VAR, &ODObjs.o_250A_commanded_node_id,          NULL},
+    {0x250B, 0x01, ODT_VAR, &ODObjs.o_250B_protocol,                   NULL},
     /* UC2 galvo */
     {0x2600, 0x03, ODT_ARR, &ODObjs.o_2600_galvo_target_position,      NULL},
     {0x2601, 0x03, ODT_ARR, &ODObjs.o_2601_galvo_actual_position,      NULL},

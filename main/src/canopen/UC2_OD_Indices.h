@@ -175,6 +175,7 @@ constexpr uint16_t REBOOT_COMMAND                           = 0x2507;
 constexpr uint16_t BUILD_TIMESTAMP                          = 0x2508;
 constexpr uint16_t MAC_ADDRESS                              = 0x2509;
 constexpr uint16_t COMMANDED_NODE_ID                        = 0x250A;
+constexpr uint16_t PROTOCOL                                 = 0x250B;
 
 // ─── GALVO (base 0x2600) ───
 // Galvo mirrors with raster/line scanning

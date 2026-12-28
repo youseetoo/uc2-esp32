@@ -30,6 +30,7 @@
 // SerialProcess is needed by the GPIO-slave TPDO2 sniffer (master-only) as
 // well as the motor-completion path below, so it's hoisted out of the
 // MOTOR_CONTROLLER block.
+#include "../serial/Protocol.h"
 #include "../serial/Reply.h"
 #include "../serial/SerialProcess.h"
 #include "../state/State.h"
@@ -255,6 +256,22 @@ void CANopenModule::setRemoteMotorPosition(uint8_t nodeId, uint8_t subAxis, int3
         OD_RAM.x2001_motor_actual_position[slot] = pos;
         s_remoteSlaves[slot].motorPosition = pos;
     }
+}
+
+// 0 = not asked since that node started
+static volatile uint8_t s_nodeProtocol[128] = {0};
+
+uint8_t CANopenModule::protocolOf(uint8_t nodeId)
+{
+    if (nodeId > 127) return 0;
+    if (s_nodeProtocol[nodeId] != 0) return s_nodeProtocol[nodeId];
+    uint8_t protocol = 0;
+    size_t size = 0;
+    uint32_t abortCode = 0;
+    if (!readSDO(nodeId, UC2_OD::PROTOCOL, 0, &protocol, sizeof(protocol), &size, &abortCode))
+        protocol = abortCode == CO_SDO_AB_NOT_EXIST ? 1 : 0;
+    s_nodeProtocol[nodeId] = protocol;
+    return protocol;
 }
 
 // Set to CO_RESET_COMM from any context to trigger a live node-ID reload
@@ -491,6 +508,10 @@ void CANopenModule::CAN_ctrl_task(void* arg)
                         // bootup, i.e. the slave announcing itself (no polling).
                         if (s_nodeLastSeenMs[src] == 0)
                             log_i("CAN node 0x%02X first seen (fc=0x%03X)", src, fc);
+                        // Boot-up frame, or back after it was gone: maybe other firmware now
+                        if (s_nodeLastSeenMs[src] == 0 ||
+                            (fc == 0x700 && rx_message.data_length_code > 0 && rx_message.data[0] == 0))
+                            s_nodeProtocol[src] = 0;
                         s_nodeLastSeenMs[src] = millis();
                     }
 
@@ -860,8 +881,10 @@ bool CANopenModule::writeSDO(uint8_t nodeId, uint16_t index, uint8_t subIndex,
 }
 
 bool CANopenModule::readSDO(uint8_t nodeId, uint16_t index, uint8_t subIndex,
-                            uint8_t* buf, size_t bufSize, size_t* readSize)
+                            uint8_t* buf, size_t bufSize, size_t* readSize,
+                            uint32_t* abortCode)
 {
+    if (abortCode) *abortCode = 0;
     if (CO == NULL || CO->SDOclient == NULL) return false;
     if (!canReachForSDO(nodeId)) return false;
     if (s_sdoMutex && xSemaphoreTake(s_sdoMutex, pdMS_TO_TICKS(200)) != pdTRUE) return false;
@@ -869,6 +892,7 @@ bool CANopenModule::readSDO(uint8_t nodeId, uint16_t index, uint8_t subIndex,
     CO_SDO_abortCode_t ret = _read_SDO(CO->SDOclient, nodeId,
         index, subIndex, buf, bufSize, readSize);
     if (s_sdoMutex) xSemaphoreGive(s_sdoMutex);
+    if (abortCode) *abortCode = (uint32_t)ret;
     // No response at all -> mark node absent so the next call fast-fails.
     if (ret != CO_SDO_AB_NONE && s_nodeLastSeenMs[nodeId] == seenBefore)
         s_nodeLastSeenMs[nodeId] = 0;
@@ -1507,6 +1531,7 @@ static void populateSystemOD()
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
 
+    OD_RAM.x250B_protocol = UC2_PROTOCOL;
     snprintf(OD_RAM.x2500_firmware_version_string,
              sizeof(OD_RAM.x2500_firmware_version_string), "%s", UC2_FW_VERSION);
     snprintf(OD_RAM.x2501_board_name, sizeof(OD_RAM.x2501_board_name), "%s", UC2_FW_IMAGE);
@@ -1965,6 +1990,7 @@ cJSON* CANopenModule::act(cJSON* doc)
                     cJSON_AddStringToObject(dev, "fwImage", tmp);
                 if (readNodeString(seen[i].nodeId, UC2_OD::MAC_ADDRESS, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "mac", tmp);
+                cJSON_AddNumberToObject(dev, "uc2", protocolOf(seen[i].nodeId));
             }
             cJSON_AddItemToArray(arr, dev);
         }
@@ -1976,6 +2002,7 @@ cJSON* CANopenModule::act(cJSON* doc)
         cJSON_AddStringToObject(master, "fwVersion", OD_RAM.x2500_firmware_version_string);
         cJSON_AddStringToObject(master, "fwImage",   OD_RAM.x2501_board_name);
         cJSON_AddStringToObject(master, "mac",       OD_RAM.x2509_mac_address);
+        cJSON_AddNumberToObject(master, "uc2",       UC2_PROTOCOL);
         cJSON* resp = Reply::ok();
         cJSON_AddItemToObject(resp, "master", master);
 
@@ -2013,6 +2040,7 @@ cJSON* CANopenModule::act(cJSON* doc)
                 cJSON_AddNumberToObject(dev, "status",        0);
                 cJSON_AddStringToObject(dev, "statusStr",     "idle");
                 cJSON_AddStringToObject(dev, "mac",           macStr);
+                cJSON_AddNumberToObject(dev, "uc2",           protocolOf((uint8_t)nid));
                 char tmp[64];
                 if (readNodeString((uint8_t)nid, UC2_OD::BUILD_TIMESTAMP, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "build", tmp);

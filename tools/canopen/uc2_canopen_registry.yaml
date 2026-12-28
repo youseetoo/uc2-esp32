@@ -1199,6 +1199,15 @@ modules:
           sent on the old id first). Same effect as a local /can_act nodeId set.
         sdo_only: true
 
+      - index: 0x250B
+        name: protocol
+        type: U8
+        access: ro
+        sub_indices: 0
+        default: 0
+        description: "Version of the serial and CAN protocol of this node (UC2_PROTOCOL in main/src/serial/Protocol.h). A node without this object is older than version 3 and must be updated."
+        sdo_only: true
+
   # ==========================================================================
   # GALVO / SCANNER — 0x2600-0x26FF
   # ==========================================================================

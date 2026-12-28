@@ -146,6 +146,7 @@ class OD:
     BUILD_TIMESTAMP = 0x2508
     MAC_ADDRESS = 0x2509
     COMMANDED_NODE_ID = 0x250A
+    PROTOCOL = 0x250B
 
     # GALVO — Galvo mirrors with raster/line scanning
     GALVO_TARGET_POSITION = 0x2600
@@ -307,6 +308,7 @@ OD_NAMES = {
     0x2508: 'build_timestamp',
     0x2509: 'mac_address',
     0x250A: 'commanded_node_id',
+    0x250B: 'protocol',
     0x2600: 'galvo_target_position',
     0x2601: 'galvo_actual_position',
     0x2602: 'galvo_command_word',

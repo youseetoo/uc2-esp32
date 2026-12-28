@@ -44,8 +44,10 @@ public:
                          uint8_t* data, size_t dataSize,
                          uint32_t timeoutMs = 250);
     static bool readNodeString(uint8_t nodeId, uint16_t index, char* out, size_t outSize);
+    // abortCode (optional) as in writeSDODomain.
     static bool readSDO(uint8_t nodeId, uint16_t index, uint8_t subIndex,
-                        uint8_t* buf, size_t bufSize, size_t* readSize);
+                        uint8_t* buf, size_t bufSize, size_t* readSize,
+                        uint32_t* abortCode = nullptr);
 
     // Queue a raw CAN frame at the front of the TX queue (strobed-sweep SYNC).
     static bool sendRawFrameFront(uint32_t id, uint8_t dlc, const uint8_t* data);
@@ -115,6 +117,9 @@ public:
     // feedback tick reverting it.
     static void setRemoteMotorPosition(uint8_t nodeId, uint8_t subAxis, int32_t pos);
     static bool isMultiAxisNode(uint8_t nodeId);
+    // The protocol number of a node (serial/Protocol.h); 1: older than the number
+    // itself. 0: no answer. Asked once per start of the node.
+    static uint8_t protocolOf(uint8_t nodeId);
 
 private:
     static void CAN_ctrl_task(void* arg);

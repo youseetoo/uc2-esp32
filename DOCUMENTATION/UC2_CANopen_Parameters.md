@@ -277,6 +277,7 @@ Firmware version, board info, runtime stats
 | `0x2508` | 0 | `build_timestamp` | STRING | ro | SDO only | Firmware build date+time (__DATE__ __TIME__). Reported by bus scan. |
 | `0x2509` | 0 | `mac_address` | STRING | ro | SDO only | Factory MAC as AA:BB:CC:DD:EE:FF. Lower 32 bits also feed x1018:4 serialNumbe... |
 | `0x250A` | 0 | `commanded_node_id` | U8 | wo | SDO only | Master writes 1..127 to reassign this node's CAN id (provisioning, typically ... |
+| `0x250B` | 0 | `protocol` | U8 | ro | SDO only | Version of the serial and CAN protocol of this node (UC2_PROTOCOL in main/src... |
 
 ### Galvo — base `0x2600`
 

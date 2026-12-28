@@ -2192,15 +2192,6 @@ struct PendingStrobeCmd {
 };
 static PendingStrobeCmd s_strobeCmds[4];
 
-struct PendingHardLimitCmd {
-    volatile bool pending  = false;
-    bool          isCommand = false;   // true  -> run command (clear)
-    bool          isConfig  = false;   // true  -> update enabled/polarity
-    uint8_t       enabled  = 0;
-    uint8_t       polarity = 0;
-};
-static PendingHardLimitCmd s_hardlimitCmds[4];
-
 // ============================================================================
 // OD <-> Module sync (called from CO_tmr_task)
 // Using native UC2 OD entries (0x2000+)
@@ -2465,56 +2456,6 @@ void CANopenModule::syncRpdoToModules_slave()
             s_homingCmds[ax].hard           = OD_RAM.x2010_homing_command[ax] == 2;
             s_homingCmds[ax].pending        = true;
             OD_RAM.x2010_homing_command[ax] = 0;
-        }
-    }
-#endif
-
-#ifdef MOTOR_CONTROLLER
-    // TODO: Is this actually working? 
-    // Hard-limit config and clear-command
-    for (int ax = 0; ax < 4; ax++) {
-        // command word: 1 = clear triggered flag + lockout
-        if (OD_RAM.x2030_hardlimit_command[ax]) {
-            s_hardlimitCmds[ax].isCommand = true;
-            s_hardlimitCmds[ax].isConfig  = false;
-            s_hardlimitCmds[ax].pending   = true;
-            OD_RAM.x2030_hardlimit_command[ax] = 0;
-        }
-        // enabled/polarity — arm on any write (master sets these before command)
-        static uint8_t lastEn[4]  = {0xFF, 0xFF, 0xFF, 0xFF};
-        static uint8_t lastPol[4] = {0xFF, 0xFF, 0xFF, 0xFF};
-        static bool    hlInitialized[4] = {false, false, false, false};
-        // On first sync, prime lastEn/lastPol from OD_RAM without dispatching a
-        // CONFIG. This prevents the slave from overwriting the hardlimit values
-        // loaded by FocusMotor::fill_data() (preferences fallback to pinConfig
-        // defaults — e.g. enabled-by-default on canopen_slave_motor) with the
-        // OD's zero-initialised contents on every reboot.
-        if (!hlInitialized[ax]) {
-            lastEn[ax]  = OD_RAM.x2031_hardlimit_enabled[ax];
-            lastPol[ax] = OD_RAM.x2032_hardlimit_polarity[ax];
-            hlInitialized[ax] = true;
-            // Also push the locally-loaded values into the OD so masters that
-            // SDO-read them get the actual active configuration. We only do
-            // this for the local axis owned by this slave.
-            if (localAxisFor(ax) == ax) {
-                MotorData* md = FocusMotor::getData()[ax];
-                if (md) {
-                    OD_RAM.x2031_hardlimit_enabled[ax]  = md->hardLimitEnabled  ? 1 : 0;
-                    OD_RAM.x2032_hardlimit_polarity[ax] = md->hardLimitPolarity ? 1 : 0;
-                    lastEn[ax]  = OD_RAM.x2031_hardlimit_enabled[ax];
-                    lastPol[ax] = OD_RAM.x2032_hardlimit_polarity[ax];
-                }
-            }
-        }
-        if (OD_RAM.x2031_hardlimit_enabled[ax]  != lastEn[ax]  ||
-            OD_RAM.x2032_hardlimit_polarity[ax] != lastPol[ax]) {
-            lastEn[ax]  = OD_RAM.x2031_hardlimit_enabled[ax];
-            lastPol[ax] = OD_RAM.x2032_hardlimit_polarity[ax];
-            s_hardlimitCmds[ax].enabled  = lastEn[ax];
-            s_hardlimitCmds[ax].polarity = lastPol[ax];
-            s_hardlimitCmds[ax].isConfig  = true;
-            s_hardlimitCmds[ax].isCommand = false;
-            s_hardlimitCmds[ax].pending   = true;
         }
     }
 #endif
@@ -3043,6 +2984,32 @@ void CANopenModule::setup()
     // becomes true ~1 s after a slave boots — no active SDO polling needed.
 }
 
+#ifdef MOTOR_CONTROLLER
+// Slave: the end switches of its axes (OD 0x2030-0x2032). Each slot shows what is in
+// force for the axis it stands for; one that the master has changed since is a request.
+static void syncHardLimits()
+{
+    static uint8_t shownEnabled[4], shownPolarity[4];
+    static bool    shown = false;
+    for (int ax = 0; ax < 4; ax++) {
+        const int axis = localAxisFor(ax);
+        if (axis >= MOTOR_AXIS_COUNT) continue;
+        const MotorData* md = FocusMotor::getData()[axis];
+        uint8_t& enabled  = OD_RAM.x2031_hardlimit_enabled[ax];
+        uint8_t& polarity = OD_RAM.x2032_hardlimit_polarity[ax];
+        if (OD_RAM.x2030_hardlimit_command[ax] != 0) {
+            OD_RAM.x2030_hardlimit_command[ax] = 0;
+            FocusMotor::clearHardLimitTriggered(axis);
+        }
+        if (shown && (enabled != shownEnabled[ax] || polarity != shownPolarity[ax]))
+            FocusMotor::setHardLimit(axis, enabled != 0, polarity != 0);
+        shownEnabled[ax]  = enabled  = md->hardLimitEnabled ? 1 : 0;
+        shownPolarity[ax] = polarity = md->hardLimitPolarity ? 1 : 0;
+    }
+    shown = true;
+}
+#endif
+
 void CANopenModule::loop()
 {
 #ifndef CANOPEN_OTA_NO_RECEIVER
@@ -3174,35 +3141,7 @@ void CANopenModule::loop()
 #endif
 
 #ifdef MOTOR_CONTROLLER
-    // Dispatch pending hard-limit config/clear commands.
-    // Map OD axis -> local physical axis (same as motor moves at #2357 and homing
-    // at #2419): the master addresses this slave by its routing sub-index, but the
-    // physical stepper AND its endstop always live at REMOTE_MOTOR_AXIS_ID, which is
-    // also the only axis checkHardLimits()/evaluateHardLimitForAxis() enforces.
-    // Without this remap, a slave whose routing sub-index != REMOTE_MOTOR_AXIS_ID
-    // (e.g. motor Y=2, motor Z=3) applied setHardLimit() to an idle OD axis while
-    // the real axis kept enforcing the endstop — so disabling hardlimits silently
-    // did nothing and the motor still stopped. Motor X (sub-index 1) worked only by
-    // coincidence. clearHardLimitTriggered must hit the same physical axis so a
-    // tripped/locked-out axis is actually released.
-    {
-        for (int ax = 0; ax < 4; ax++) {
-            if (!s_hardlimitCmds[ax].pending) continue;
-            s_hardlimitCmds[ax].pending = false;
-            const int localAxis = localAxisFor(ax);
-            if (s_hardlimitCmds[ax].isCommand) {
-                log_i("Hard-limit CLEAR OD-ax%d -> local-ax%d via CAN", ax, localAxis);
-                FocusMotor::clearHardLimitTriggered(localAxis);
-            }
-            if (s_hardlimitCmds[ax].isConfig) {
-                log_i("Hard-limit CONFIG OD-ax%d -> local-ax%d: enabled=%d polarity=%d via CAN",
-                         ax, localAxis, (int)s_hardlimitCmds[ax].enabled, (int)s_hardlimitCmds[ax].polarity);
-                FocusMotor::setHardLimit(localAxis,
-                    s_hardlimitCmds[ax].enabled  != 0,
-                    s_hardlimitCmds[ax].polarity != 0);
-            }
-        }
-    }
+    if (runtimeConfig.isSlave() && runtimeConfig.motor) syncHardLimits();
 #endif
 
 #ifdef LASER_CONTROLLER

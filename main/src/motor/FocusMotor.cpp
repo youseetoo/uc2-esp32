@@ -320,7 +320,7 @@ namespace FocusMotor
 			data[Stepper::A]->dirPin = pinConfig.MOTOR_A_DIR;
 			data[Stepper::A]->stpPin = pinConfig.MOTOR_A_STEP;
 			data[Stepper::A]->currentPosition = preferences.getInt(("motor" + String(Stepper::A)).c_str());
-			data[Stepper::A]->directionPinInverted = preferences.getInt("motainvert", false);
+			data[Stepper::A]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::A)).c_str(), false);
 			data[Stepper::A]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::A)).c_str(), false);
 			data[Stepper::A]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::A)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER);
 			data[Stepper::A]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::A)).c_str(), pinConfig.hardLimitEnabledA);	  // Disabled by default
@@ -333,7 +333,7 @@ namespace FocusMotor
 			data[Stepper::X]->dirPin = pinConfig.MOTOR_X_DIR;
 			data[Stepper::X]->stpPin = pinConfig.MOTOR_X_STEP;
 			data[Stepper::X]->currentPosition = preferences.getInt(("motor" + String(Stepper::X)).c_str());
-			data[Stepper::X]->directionPinInverted = preferences.getInt("motxinv", false);
+			data[Stepper::X]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::X)).c_str(), false);
 			data[Stepper::X]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::X)).c_str(), false);
 			data[Stepper::X]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::X)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER);
 			data[Stepper::X]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::X)).c_str(), pinConfig.hardLimitEnabledX);	  // Disabled by default
@@ -346,7 +346,7 @@ namespace FocusMotor
 			data[Stepper::Y]->dirPin = pinConfig.MOTOR_Y_DIR;
 			data[Stepper::Y]->stpPin = pinConfig.MOTOR_Y_STEP;
 			data[Stepper::Y]->currentPosition = preferences.getInt(("motor" + String(Stepper::Y)).c_str());
-			data[Stepper::Y]->directionPinInverted = preferences.getInt("motyinv", false);
+			data[Stepper::Y]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::Y)).c_str(), false);
 			data[Stepper::Y]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::Y)).c_str(), false);
 			data[Stepper::Y]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::Y)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER);
 			data[Stepper::Y]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::Y)).c_str(), pinConfig.hardLimitEnabledY);	  // Disabled by default
@@ -359,7 +359,7 @@ namespace FocusMotor
 			data[Stepper::Z]->dirPin = pinConfig.MOTOR_Z_DIR;
 			data[Stepper::Z]->stpPin = pinConfig.MOTOR_Z_STEP;
 			data[Stepper::Z]->currentPosition = preferences.getInt(("motor" + String(Stepper::Z)).c_str());
-			data[Stepper::Z]->directionPinInverted = preferences.getInt("motzinv", false);
+			data[Stepper::Z]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::Z)).c_str(), false);
 			data[Stepper::Z]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::Z)).c_str(), false);
 			data[Stepper::Z]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::Z)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER_Z);
 			data[Stepper::Z]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::Z)).c_str(), pinConfig.hardLimitEnabledZ);	  // Disabled by default

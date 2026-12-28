@@ -325,31 +325,13 @@ namespace MotorJsonParser
 					if (si < 0)
 						continue;
 					Stepper s = static_cast<Stepper>(si);
-					int dir = cJSON_GetObjectItemCaseSensitive(stp, key_setdir)->valueint;
+					bool dir = cJsonTool::getJsonBool(stp, key_dirpin);
 					log_i("Setting motor %i direction to %i", s, dir);
 					FocusMotor::getData()[s]->directionPinInverted = dir;
 
-					// TODO: Store this permanently in pref for each motor axis 
 					Preferences preferences;
 					preferences.begin("UC2", false);
-					switch (s)
-					{
-					case Stepper::A:
-						preferences.putBool("motainv", dir);
-						break;
-					case Stepper::X:
-						preferences.putBool("motxinv", dir);			
-						break;
-					case Stepper::Y:
-						preferences.putBool("motyinv", dir);
-						break;
-					case Stepper::Z:
-						preferences.putBool("motzinv", dir);
-						break;
-					default:
-						log_w("Unknown motor axis %i, not storing direction in preferences", s);
-						break;
-					}
+					preferences.putBool(("dirInv" + String((int)s)).c_str(), dir);
 					log_i("Stored motor %i direction %i in preferences", s, dir);
 					preferences.end();
 				}

@@ -159,6 +159,19 @@ static void test_stop()
     CHECK(!m.nextEnded(r));
 }
 
+static void test_drop()
+{
+    MotionRequests m;
+    Request r;
+    const int h = m.open(1, X); // the board did not take the command
+    m.sent(1, 20, 0);
+    m.drop(h);
+    m.replied(1);
+    m.update(1, report(20, MotionEnd::Stopped, 1), 5, 5);
+    CHECK(!m.nextEnded(r));
+    CHECK(m.open(2, X) == h);
+}
+
 static void test_who_waits()
 {
     MotionRequests m;
@@ -175,6 +188,9 @@ static void test_who_waits()
     m.update(1, report(21, MotionEnd::Reached, 2), 15, 15);
     CHECK(!m.nextEnded(r));
     CHECK(m.take(h) == MotionEnd::Reached);
+    // one that ends without asking for the end of its last move leaves no trace either
+    m.open(MotionRequests::TASK, X);
+    m.dropTasks();
 
     int n = 0;
     while (m.open(100 + n, X) >= 0)
@@ -199,6 +215,7 @@ int main()
     test_error();
     test_no_time_limit();
     test_stop();
+    test_drop();
     test_who_waits();
     test_words();
     FINISH("motion");

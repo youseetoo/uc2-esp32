@@ -144,6 +144,16 @@ public:
         return end;
     }
 
+    // The request is refused after all: its place is free, and nobody gets an end.
+    void drop(int handle) { requests_[handle].used = false; }
+
+    // The task on this board is over: nobody asks for its requests any more.
+    void dropTasks()
+    {
+        for (Request &r : requests_)
+            r.used = r.used && r.qid != TASK;
+    }
+
     // The next request of the host that is over and answered. Its place is free after that.
     bool nextEnded(Request &out)
     {

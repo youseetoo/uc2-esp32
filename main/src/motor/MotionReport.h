@@ -62,3 +62,11 @@ struct AxisReport
         homed = s & 0x80;
     }
 };
+
+// What this board heard last from an axis, its own or one of another board
+struct LastReport
+{
+    AxisReport report;
+    uint32_t atMs = 0; // millis() when it came
+    bool seen = false; // false: nothing came since this board started
+};

@@ -1,10 +1,8 @@
 // PtzRouter.cpp — PTZ-keyboard → CANopen SDO dispatcher.
 //
 // Mirrors JoystickRouter.cpp (the DS4 USB bridge): a 50 Hz task polls
-// PtzKeyboard::getMotion(), issues the 6-frame REMOTE motor bursts against
-// the routing table, and forwards discrete key events upstream via TPDO2.
-// The SDO helpers (short timeout + dead-node muting) are copied from
-// JoystickRouter so a missing slave can't stall this task either.
+// PtzKeyboard::getMotion(), sends the motor commands (canopen/SdoEmit.h) to the
+// nodes of the routing table, and forwards discrete key events upstream via TPDO2.
 #include "PtzRouter.h"
 #include "PinConfig.h"
 
@@ -20,6 +18,7 @@
 #include "PtzKeyboard.h"
 #include "../canopen/CANopenModule.h"
 #include "../canopen/RoutingTable.h"
+#include "../canopen/SdoEmit.h"
 #include "../canopen/UC2_OD_Indices.h"
 #include "../motor/MotorTypes.h"
 
@@ -42,64 +41,11 @@ constexpr float kOneOver63f    = 1.0f / 63.0f;
 // Speed delta below which we don't re-issue a motor SDO burst.
 constexpr int kSpeedHysteresis = 50;
 
-constexpr uint32_t kSdoTimeoutMs        = 40;
-constexpr uint8_t  kDeadNodeFailThreshold = 2;
-constexpr uint32_t kDeadNodeBackoffMs     = 2000;
-
-struct NodeHealth {
-    uint8_t  nodeId   = 0;
-    uint8_t  fails    = 0;
-    uint32_t silentUntilMs = 0;
-};
-NodeHealth s_health[8];
-
-static NodeHealth* healthSlot(uint8_t nodeId) {
-    for (auto& h : s_health) if (h.nodeId == nodeId) return &h;
-    for (auto& h : s_health) if (h.nodeId == 0)      { h.nodeId = nodeId; return &h; }
-    return &s_health[0];
-}
-
-static inline bool nodeMuted(uint8_t nodeId) {
-    return millis() < healthSlot(nodeId)->silentUntilMs;
-}
-
-static inline void noteSdo(uint8_t nodeId, bool ok) {
-    NodeHealth* h = healthSlot(nodeId);
-    if (ok) { h->fails = 0; h->silentUntilMs = 0; return; }
-    if (++h->fails >= kDeadNodeFailThreshold) {
-        h->silentUntilMs = millis() + kDeadNodeBackoffMs;
-        log_w("node 0x%02X muted for %u ms (SDO timeouts)",
-              nodeId, (unsigned)kDeadNodeBackoffMs);
-    }
-}
-
 struct AxisRuntime {
     bool    running    = false;
     int32_t lastSpeed  = 0;
 };
 AxisRuntime s_axis[4]; // indexed by Stepper enum (A=0, X=1, Y=2, Z=3)
-
-// Issue the 6-frame REMOTE motor command. Mirrors JoystickRouter.cpp /
-// DeviceRouter.cpp:285-315.
-static void emitMotorRemote(uint8_t nodeId, uint8_t subAxis,
-                            int32_t pos, int32_t speed, uint32_t accel,
-                            bool isAbs, bool isForever, bool isStop)
-{
-    if (nodeMuted(nodeId)) return;
-    const uint8_t sub = subAxis + 1;
-    bool ok = true;
-    ok &= CANopenModule::writeSDO_i32(nodeId, UC2_OD::MOTOR_TARGET_POSITION, sub, pos, kSdoTimeoutMs);
-    ok &= CANopenModule::writeSDO_u32(nodeId, UC2_OD::MOTOR_SPEED, sub, (uint32_t)speed, kSdoTimeoutMs);
-    if (accel > 0)
-        ok &= CANopenModule::writeSDO_u32(nodeId, UC2_OD::MOTOR_ACCELERATION, sub, accel, kSdoTimeoutMs);
-    ok &= CANopenModule::writeSDO_u8(nodeId, UC2_OD::MOTOR_IS_ABSOLUTE, sub, isAbs ? 1 : 0, kSdoTimeoutMs);
-    ok &= CANopenModule::writeSDO_u8(nodeId, UC2_OD::MOTOR_IS_FOREVER, sub, isForever ? 1 : 0, kSdoTimeoutMs);
-    const uint8_t cmdWord = isStop
-        ? (uint8_t)(1u << (subAxis + 4))
-        : (uint8_t)(1u << subAxis);
-    ok &= CANopenModule::writeSDO_u8(nodeId, UC2_OD::MOTOR_COMMAND_WORD, 0x00, cmdWord, kSdoTimeoutMs);
-    noteSdo(nodeId, ok);
-}
 
 static void stopAxis(int ax)
 {
@@ -108,8 +54,8 @@ static void stopAxis(int ax)
         s_axis[ax].running = false;
         return;
     }
-    emitMotorRemote(route->nodeId, route->subAxis,
-                    /*pos*/0, /*speed*/0, /*accel*/0,
+    SdoEmit::motor(route->nodeId, route->subAxis,
+                   /*pos*/0, /*speed*/0, /*accel*/0,
                     /*isAbs*/false, /*isForever*/false, /*isStop*/true);
     s_axis[ax].running   = false;
     s_axis[ax].lastSpeed = 0;
@@ -127,8 +73,8 @@ static void startAxis(int ax, int speed)
         return; // ignore micro-jitter
     }
 
-    emitMotorRemote(route->nodeId, route->subAxis,
-                    /*pos*/0, /*speed*/speed,
+    SdoEmit::motor(route->nodeId, route->subAxis,
+                   /*pos*/0, /*speed*/speed,
                     /*accel*/(uint32_t)MAX_ACCELERATION_A,
                     /*isAbs*/false, /*isForever*/true, /*isStop*/false);
     s_axis[ax].running   = true;

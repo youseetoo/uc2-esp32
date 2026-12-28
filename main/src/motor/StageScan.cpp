@@ -16,7 +16,7 @@
 // camera trigger pin is always local (it is wired to the master / HAT).
 //
 // Timing model per frame:  move (all changed axes together) -> light on ->
-// tPre -> trigger pulse (tTrig) -> tPost -> light off.
+// tPre -> trigger pulse (tTrig) -> [the host triggers] -> tPost -> light off.
 // -----------------------------------------------------------------------------
 namespace StageScan
 {
@@ -47,8 +47,13 @@ namespace StageScan
         int postMs = 0;    // exposure after the trigger
         int lasers[StageScanOrder::kLaserChannels] = {0, 0, 0, 0, 0};
         int led = 0;
+        bool hostTrigger = false; // tPost begins when the host has triggered the camera
         uint32_t frames = 0; // triggered so far
+        char message[160] = ""; // why it could not go on
     };
+
+    static const uint32_t kHostMs = 5000;         // so long the light stays on for a host that does not trigger
+    static volatile int32_t s_hostTriggered = -1; // the frame that the host triggered last
 
     // A Stop ends it early
     static void pause(int ms)
@@ -60,10 +65,12 @@ namespace StageScan
 
     // -------------------------------------------------------------------------
     // Camera trigger: a clean pulse on CAMERA_TRIGGER_PIN, then the
-    // event "cam" with its frame number, which the host uses for software
-    // triggering and frame counting. Without a trigger pin only the event is sent.
+    // event "cam" with its frame number, for frame counting. Without a trigger pin
+    // only the event is sent. With "hostTrigger" the host triggers the camera on that
+    // event, now and then some 100 ms late, so the scan waits for its word.
+    // False: it did not come, s.message says so.
     // -------------------------------------------------------------------------
-    static void fireTrigger(Scan &s)
+    static bool fireTrigger(Scan &s)
     {
         const int pin = pinConfig.CAMERA_TRIGGER_PIN;
         if (pin >= 0)
@@ -76,34 +83,51 @@ namespace StageScan
                 vTaskDelay(pdMS_TO_TICKS(s.triggerMs));
             digitalWrite(pin, inv ? HIGH : LOW);
         }
+        const int32_t frame = (int32_t)s.frames++;
         cJSON *cam = cJSON_CreateObject();
-        cJSON_AddNumberToObject(cam, "frame", (double)s.frames++);
+        cJSON_AddNumberToObject(cam, "frame", frame);
         SerialProcess::event("cam", cam);
+        if (!s.hostTrigger) return true;
+        const uint32_t t0 = millis();
+        while (s_hostTriggered != frame && !Motion::scanStopped())
+        {
+            if (millis() - t0 > kHostMs)
+            {
+                snprintf(s.message, sizeof(s.message), "the host did not trigger the camera for frame %d", (int)frame);
+                return false;
+            }
+            vTaskDelay(1);
+        }
+        return true;
     }
 
     // -------------------------------------------------------------------------
     // Lights. LaserController::setLaserVal / LedController::execLedCommand only
     // drive LOCAL hardware; on a CAN master the lasers and the LED array are
     // slave nodes, which only DeviceRouter knows how to reach.
+    // False: the light did not switch, s.message says why.
     // -------------------------------------------------------------------------
-    static void setLaser(int channel, int value)
+    static bool switched(Scan &s, cJSON *request, cJSON *reply)
     {
-#ifdef LASER_CONTROLLER
+        const bool good = reply != nullptr && !Reply::refused(reply);
+        if (!good && s.message[0] == '\0')
+            strlcpy(s.message, reply ? cJSON_GetStringValue(cJSON_GetObjectItem(reply, "message")) : "this image cannot switch the light",
+                    sizeof(s.message));
+        cJSON_Delete(request);
+        cJSON_Delete(reply);
+        return good;
+    }
+
+    static bool setLaser(Scan &s, int channel, int value)
+    {
         cJSON *doc = cJSON_CreateObject();
         cJSON_AddNumberToObject(doc, "LASERid", channel);
         cJSON_AddNumberToObject(doc, "LASERval", value);
-        cJSON *resp = DeviceRouter::handleLaserAct(doc);
-        if (resp) cJSON_Delete(resp);
-        cJSON_Delete(doc);
-#else
-        (void)channel; (void)value;
-        log_w("stagescan: laser %d requested but LASER_CONTROLLER is not built", channel);
-#endif
+        return switched(s, doc, DeviceRouter::handleLaserAct(doc));
     }
 
-    static void setLedArray(int intensity)
+    static bool setLedArray(Scan &s, int intensity)
     {
-#ifdef LED_CONTROLLER
         cJSON *doc = cJSON_CreateObject();
         cJSON *led = cJSON_AddObjectToObject(doc, "led");
         if (intensity > 0)
@@ -118,29 +142,22 @@ namespace StageScan
         {
             cJSON_AddStringToObject(led, "action", "off");
         }
-        cJSON *resp = DeviceRouter::handleLedAct(doc);
-        if (resp) cJSON_Delete(resp);
-        cJSON_Delete(doc);
-#else
-        (void)intensity;
-        log_w("stagescan: LED array requested but LED_CONTROLLER is not built");
-#endif
+        return switched(s, doc, DeviceRouter::handleLedAct(doc));
     }
 
-    static void setChannel(const Scan &s, int channel, bool on)
+    static bool setChannel(Scan &s, int channel, bool on)
     {
-        if (channel == StageScanOrder::kChannelNone) return;
-        if (channel == StageScanOrder::kChannelLed)
-            setLedArray(on ? s.led : 0);
-        else
-            setLaser(channel, on ? s.lasers[channel] : 0);
+        if (channel == StageScanOrder::kChannelNone) return true;
+        if (channel == StageScanOrder::kChannelLed) return setLedArray(s, on ? s.led : 0);
+        return setLaser(s, channel, on ? s.lasers[channel] : 0);
     }
 
-    static void allLightsOff(const Scan &s)
+    static bool allLightsOff(Scan &s)
     {
+        bool off = s.led <= 0 || setLedArray(s, 0);
         for (int j = 0; j < StageScanOrder::kLaserChannels; ++j)
-            if (s.lasers[j] > 0) setLaser(j, 0);
-        if (s.led > 0) setLedArray(0);
+            if (s.lasers[j] > 0) off = setLaser(s, j, 0) && off;
+        return off;
     }
 
     // -------------------------------------------------------------------------
@@ -193,14 +210,15 @@ namespace StageScan
 
     // -------------------------------------------------------------------------
     // One frame: light on -> tPre -> trigger -> tPost -> light off
+    // False: a light did not switch or the host did not trigger, s.message says which.
     // -------------------------------------------------------------------------
-    static void exposeFrame(Scan &s, int channel)
+    static bool exposeFrame(Scan &s, int channel)
     {
-        setChannel(s, channel, true);
-        pause(s.preMs);
-        if (!Motion::scanStopped()) fireTrigger(s);
-        pause(s.postMs);
-        setChannel(s, channel, false);
+        bool good = setChannel(s, channel, true);
+        if (good) pause(s.preMs);
+        if (good && !Motion::scanStopped()) good = fireTrigger(s);
+        if (good) pause(s.postMs);
+        return setChannel(s, channel, false) && good;
     }
 
     // The trigger of a sweep, dueMs after its start at t0
@@ -233,8 +251,8 @@ namespace StageScan
                 }
                 end = moveTo(s, to);
                 if (end != MotionEnd::Reached || Motion::scanStopped()) return false;
-                exposeFrame(s, channel);
-                return true;
+                if (!exposeFrame(s, channel)) end = MotionEnd::Error;
+                return end == MotionEnd::Reached;
             });
         return end;
     }
@@ -287,7 +305,7 @@ namespace StageScan
             for (int c = 0; c < nCh; ++c)
             {
                 if (Motion::scanStopped()) return MotionEnd::Stopped;
-                exposeFrame(s, seq[c]);
+                if (!exposeFrame(s, seq[c])) return MotionEnd::Error;
             }
         }
         return MotionEnd::Reached;
@@ -330,19 +348,21 @@ namespace StageScan
         {
             log_w("stagescan: no CAMERA_TRIGGER_PIN, only events \"cam\" will be sent");
         }
-        allLightsOff(*s);
+        const bool lights = allLightsOff(*s); // finds one that does not answer before anything moves
         log_i("stagescan: %u coordinates or grid %ux%ux%u from X:%d Y:%d Z:%d step X:%d Y:%d Z:%d nonstop=%d",
               (unsigned)s->coordinates.size(), (unsigned)s->n[0], (unsigned)s->n[1], (unsigned)s->n[2],
               (int)s->start.at[0], (int)s->start.at[1], (int)s->start.at[2],
               (int)s->step[0], (int)s->step[1], (int)s->step[2], (int)s->nonstop);
 
         const bool grid = s->coordinates.empty();
-        const MotionEnd end = grid ? (s->nonstop ? gridNonstop(*s) : gridStopAndGo(*s))
-                                   : (s->nonstop ? coordinatesNonstop(*s) : coordinatesStopAndGo(*s));
+        const MotionEnd end = !lights ? MotionEnd::Error
+                              : grid ? (s->nonstop ? gridNonstop(*s) : gridStopAndGo(*s))
+                                     : (s->nonstop ? coordinatesNonstop(*s) : coordinatesStopAndGo(*s));
         allLightsOff(*s); // also covers a stop during an exposure
 
         cJSON *fields = cJSON_CreateObject();
         cJSON_AddNumberToObject(fields, "frames", s->frames);
+        if (s->message[0]) cJSON_AddStringToObject(fields, "message", s->message);
         delete s;
         Motion::scanEnd(Motion::scanStopped() ? MotionEnd::Stopped : end, fields);
         vTaskDelete(NULL);
@@ -381,6 +401,7 @@ namespace StageScan
         s.led = cJsonTool::getJsonInt(o, "led");
         s.zicZac = cJsonTool::getJsonBool(o, "zicZac", true);
         s.nonstop = cJsonTool::getJsonBool(o, "nonstop");
+        s.hostTrigger = cJsonTool::getJsonBool(o, "hostTrigger");
         s.preMs = cJsonTool::getJsonInt(o, "tPre");
         s.triggerMs = cJsonTool::getJsonInt(o, "tTrig", 1);
         s.postMs = cJsonTool::getJsonInt(o, "tPost");
@@ -388,6 +409,8 @@ namespace StageScan
         s.acceleration = cJsonTool::getJsonInt(o, "acceleration", 1000000);
         if (s.speed <= 0 || s.acceleration <= 0)
             return Reply::refuse(Reply::BAD_REQUEST, "\"speed\" and \"acceleration\" of a scan are above 0");
+        if (s.nonstop && s.hostTrigger)
+            return Reply::refuse(Reply::BAD_REQUEST, "\"nonstop\" cannot wait for \"hostTrigger\"");
         return nullptr;
     }
 
@@ -395,6 +418,11 @@ namespace StageScan
     {
         if (cJsonTool::getJsonBool(settings, "stopped"))
             return Motion::scanStop();
+        if (cJSON_HasObjectItem(settings, "triggered"))
+        {
+            s_hostTriggered = cJsonTool::getJsonInt(settings, "triggered");
+            return Reply::ok();
+        }
         Scan *s = new Scan();
         uint16_t axes = 0;
         cJSON *refusal = read(settings, *s, axes);
@@ -402,6 +430,7 @@ namespace StageScan
             refusal = Motion::scanStart(qid, axes);
         if (refusal == nullptr)
         {
+            s_hostTriggered = -1;
             for (int a = 0; a < 3; ++a)
                 if (!cJSON_HasObjectItem(settings, kStart[a]))
                     Motion::position(kAxes[a], s->start.at[a]);

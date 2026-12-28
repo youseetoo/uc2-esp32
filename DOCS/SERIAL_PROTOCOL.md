@@ -177,6 +177,11 @@ Two scans run on the board itself, with the camera on its trigger pin. Both are 
   stand when the reply comes; the scan ends with `stopped`.
 - The scan ends at the first move that does not arrive, with the word of that move and a `message`
   where there is one. It takes no picture there. `frames` is the number of pictures triggered.
+- A light that does not switch ends the scan with `error`; the `message` says which.
+- A camera without a trigger cable: with `"hostTrigger": 1` the host triggers it when `cam` comes, then
+  sends `{"task": "/motor_act", "stagescan": {"triggered": 0}}` with the number of the frame. The stage
+  stands and the light is on until then, and `tPost` begins. After 5 s without it the scan ends with
+  `error`.
 - A start that is left out is where the axis stands. 0 is the position 0.
 
 ## Events
@@ -187,7 +192,7 @@ Two scans run on the board itself, with the camera on its trigger pin. Both are 
 | `position` | `stepperid`, `position` | an axis came to rest that the host did not move: the gamepad did. Also the first report of an axis after its motor board or this board has started |
 | `estop` | `active` | the emergency stop of this board |
 | `gpio` | `node`, `estop`, `trip`, … | an input of the GPIO node changed |
-| `cam` | `frame` | a stage scan triggered the camera |
+| `cam` | `frame` | a stage scan triggered the camera, or the host should now |
 | `sweep` | `n`, `x` | a strobe sweep: numbers of its pictures and the position of each |
 | `axis` | `node`, `axis`, `fault`, `posErrSteps`, … | a fault of an axis with an encoder |
 | `encoder`, `calibration`, `encoder_table` | | the closed loop, when asked for |

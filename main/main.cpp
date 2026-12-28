@@ -93,9 +93,6 @@ Preferences preferences;
 #ifdef USE_TCA9535
 #include "src/i2c/tca_controller.h"
 #endif
-#if defined(CAN_BUS_ENABLED) && !defined(CAN_CONTROLLER_CANOPEN)
-#include "src/can/can_transport.h"
-#endif
 #ifdef CAN_CONTROLLER_CANOPEN
 #include "src/canopen/CANopenModule.h"
 #include "src/canopen/CanOpenOTA.h"
@@ -316,13 +313,6 @@ extern "C" void looper(void *p)
 #ifdef THERMAL_CONTROLLER
 		ThermalController::loop();
 #endif
-#if defined(CAN_BUS_ENABLED) && !defined(CAN_CONTROLLER_CANOPEN)
-		// Handle OTA updates in non-blocking mode
-		can_controller::handleOtaLoop();
-		// Handle pending scan results
-		can_controller::loop();
-		vTaskDelay(1);
-#endif
 #ifdef CAN_CONTROLLER_CANOPEN
 		canopenModule.loop();
 #endif
@@ -506,10 +496,6 @@ extern "C" void setupApp(void)
 	State::setup();
 #ifdef I2C_MASTER
 	i2c_master::setup();
-#endif
-#if defined(CAN_BUS_ENABLED) && !defined(CAN_CONTROLLER_CANOPEN)
-	// CAN bus must be initialized before dial controller (when dial acts as CAN master)
-	can_controller::setup();
 #endif
 #ifdef GPIO_CAN_SLAVE_CONTROLLER
 	// Must run BEFORE canopenModule.setup() — it patches the TPDO2 COB-ID

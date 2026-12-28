@@ -351,7 +351,7 @@ namespace SerialProcess
 		else if (strcmp(task, can_act_endpoint) == 0)
 			return body(CANopenModule::act(jsonDocument));
 #endif
-		// laser_get/_act, led_get/_act, motor_get/_act, home_get/_act,
+		// laser_get/_act, led_get/_act, motor_get/_act, home_act,
 		// tmc_get/_act, galvo_get/_act are handled by DeviceRouter (PR-7.7).
 #ifdef LED_CONTROLLER
 		// SignalController is only compiled when LED_CONTROLLER is enabled

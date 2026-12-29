@@ -145,6 +145,7 @@ jobs:
           mkdir -p build/fw-images
           cp "apps/${{ matrix.app }}/build/merged-binary.bin" \
              "build/fw-images/${{ matrix.board_id }}.bin"
+          cp apps/${{ matrix.app }}/build/*.elf "build/fw-images/${{ matrix.board_id }}.elf"
           ls -lh build/fw-images/
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4

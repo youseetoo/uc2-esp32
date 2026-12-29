@@ -510,6 +510,7 @@ namespace FocusMotor
 			if (isActivated[iMotor] && getData()[iMotor]->stpPin >= 0)
 			{
 				Stepper s = static_cast<Stepper>(iMotor);
+				const int here = data[s]->currentPosition;
 				data[s]->absolutePosition = false;
 				data[s]->targetPosition = -1;
 				startStepper(iMotor);
@@ -519,6 +520,7 @@ namespace FocusMotor
 				startStepper(iMotor);
 				delay(10);
 				stopStepper(iMotor);
+				setPosition(s, here); // where the axis stands is saved: it must not shift with every start
 			}
 		}
 	}

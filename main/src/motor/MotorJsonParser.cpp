@@ -147,6 +147,11 @@ namespace MotorJsonParser
 			done = true;
 			FocusMotor::setAutoEnable(cJsonTool::getJsonBool(request, "isenauto"));
 		}
+		if (cJSON_HasObjectItem(request, "joysticklock")) // 1: the gamepad moves nothing until 0 or a restart
+		{
+			done = true;
+			Motion::lockGamepad(cJsonTool::getJsonBool(request, "joysticklock"));
+		}
 		if (cJSON_HasObjectItem(request, "isen"))
 		{
 			done = true;

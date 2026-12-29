@@ -96,9 +96,11 @@ static unsigned long lastAxisChangeTime[4] = {0, 0, 0, 0}; // Track last change 
 			}
 		}
 		
+		if (Motion::hostHas(ax))
+			axisGate[ax].reset();
 		if (!axisGate[ax].pass(value))
 		{
-			// held since the pad connected: wait until it is let go once
+			// held since the pad connected or the host had the axis: wait until it is let go once
 			if (axisRunning[ax])
 				stopAxis(ax);
 			return;

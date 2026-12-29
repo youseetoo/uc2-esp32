@@ -50,7 +50,7 @@ namespace Motion
     static int s_scanQid = 0;
     static uint16_t s_scanAxes = 0;
     static char s_scanMessage[160] = ""; // why a move of it did not start
-
+    static volatile bool s_gamepadLocked = false;
 
     const Route *routeOf(int axis)
     {
@@ -601,12 +601,25 @@ namespace Motion
 
     // ---- Gamepad --------------------------------------------------------------------
 
+    void lockGamepad(bool locked) { s_gamepadLocked = locked; }
+
+    static bool hostMoves(int axis)
+    {
+        Lock table(s_table);
+        return s_requests.isOpen(axis);
+    }
+
+    bool hostHas(int axis) { return s_gamepadLocked || s_scan || hostMoves(axis); }
+
     bool drive(int axis, const MotorCommand &c)
     {
         const Route *route = routeOf(axis);
-        if (route == nullptr || (c.kind != MotorCommand::Stop && emergencyStop()))
+        if (route == nullptr)
             return true;
-        Lock sender(s_sender);
+        Lock sender(s_sender); // so that no command of the host starts in between
+        // What the gamepad drove on an axis ended when the host moved it: its Stop comes too late
+        if (c.kind == MotorCommand::Stop ? hostMoves(axis) : hostHas(axis) || emergencyStop())
+            return true;
         return sendValues(*route, c) && launch(*route, axis, c);
     }
 

@@ -19,9 +19,12 @@ namespace Motion
     // Compares what runs with the reports of the axes and sends the ends. Main loop.
     void loop();
 
-    // The gamepad: no reply and no end. While the emergency stop is pressed only a Stop
-    // goes out. False when the board of that axis did not take the command.
+    // The gamepad: no reply and no end. It moves no axis that the host has, and none while the
+    // emergency stop is pressed. False when the board of that axis did not take the command.
     bool drive(int axis, const MotorCommand &c);
+    // The host moves this axis. During a scan and with lockGamepad() it has all of them.
+    bool hostHas(int axis);
+    void lockGamepad(bool locked);
 
     // Where the motor of an axis is, nullptr when there is no such axis.
     const UC2::RouteEntry *routeOf(int axis);

@@ -106,11 +106,19 @@ by its motor board, and always absolute.
 | `reached` | at the target; homing: home |
 | `stopped` | by a Stop |
 | `limit` | an end switch closed. It locks its side: the axis goes away from it, or home, but not on |
-| `replaced` | a newer command took this axis over, also one of the gamepad |
+| `replaced` | a newer command took this axis over |
 | `timeout` | homing found no end switch in the time you gave |
 | `error` | it did not get there, or the motor board stopped answering for 3 s |
 
 The board has no time limit of its own on a move.
+
+**The gamepad.** It cannot take an axis that you move, and moves nothing at all during a scan or while
+you have set `"joysticklock": 1`. A stick that was held meanwhile has to be let go once. The lock is for
+the gamepad at this board; a board that sends on the CAN bus itself (USB gamepad, PTZ keyboard, dial)
+still replaces your command.
+
+**Pause.** Send a Stop, and later the same move again: a `position` is absolute, so it goes on to the
+same place.
 
 ### Home: `/home_act`
 
@@ -138,6 +146,9 @@ once. `moving`: the motor turns or a command is open. `homed`: since the motor b
 2 s. `scan`: a scan runs. On the USB port of a motor board each entry also has the values of its
 encoder.
 
+To follow a move, ask as often as you need it: an axis that moves reports every 10 ms, and the answer
+takes about 15 ms. The board sends no positions of a move by itself.
+
 ### Settings, also `/motor_act`
 
 They can stand in a request of their own or next to a motion.
@@ -148,6 +159,7 @@ They can stand in a request of their own or next to a motion.
 | `"isenauto": 1` | drivers off while the motor stands |
 | `"hardlimits": {"steppers": [{"stepperid": 1, "enabled": 1, "polarity": 1}]}` | the end switches of an axis. `polarity` is the level of the pressed switch; without it the level stays |
 | `"hardlimits": {"steppers": [{"stepperid": 1, "clear": 1}]}` | frees a locked side |
+| `"joysticklock": 1` | the gamepad moves nothing, until `0` or a restart |
 | `"joystickdir": {"steppers": [{"stepperid": 1, "inverted": 1}]}` | the direction for the gamepad |
 | `"speedmult": {"steppers": [{"stepperid": 1, "multiplier": 75}]}` | the speed for the gamepad |
 | `"setpos": {"steppers": [{"stepperid": 1, "posval": 0}]}` | the number of the present position. Only on the port of the board that has the motor |

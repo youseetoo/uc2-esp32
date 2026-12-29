@@ -77,3 +77,5 @@ CONFIG_TWAI_SUPPRESS_DEPRECATE_WARN=y
 # Keeping it out of the root file keeps the non-BT apps (the majority) free of
 # BT's internal-RAM overhead.
 #
+# What the boards have had so far: Arduino raised the clock at the start, ESP-IDF stays at 160 MHz.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

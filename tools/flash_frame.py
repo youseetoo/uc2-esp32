@@ -147,10 +147,13 @@ def main():
         start = time.time()
         if not flash_through(master.ser, node, image(files[node])):
             sys.exit(f"node {node}: not updated")
+        time.sleep(4)  # it restarts after 2 s; until then the image from before would answer
         wait_for(f"node {node}", lambda: master.nodes().get(node, (None,))[0], version, 60)
         print(f"node {node}: {time.time() - start:.0f} s")
 
-    behind = {n: v for n, (v, _) in master.nodes().items() if v != version}
+    now = master.nodes()
+    behind = {n: now.get(n, ("no answer",))[0] for n in {*found, *now}}
+    behind = {n: v for n, v in sorted(behind.items()) if v != version}
     if behind:
         sys.exit(f"not on {version}: {behind}")
     print(f"every board runs {version}")

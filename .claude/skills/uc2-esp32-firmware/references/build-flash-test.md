@@ -115,6 +115,7 @@ connected board.
   StrobeSweepLogic.h, HardLimitDirection.h, JoystickAxis.h; laser/StrobeTiming.h; ledpanel/PanelLogic.h.
   Harness: test/native/test_harness.h (`CHECK`, `FINISH`).
   New test: add `test_<name>.cpp` and its name to the loop in run.sh.
+- `python tools/test_flash_frame.py`: what `flash_frame.py` says when a board does not answer.
 - test/test_stage_scan.cpp and test/test_encoder_pcnt.cpp are Unity tests under `UNIT_TEST`;
   platformio.ini has no test env, so nothing runs them.
 - CI (.github/workflows): build-and-release.yaml (fixed matrix of envs on push/PR to `main`; GitHub

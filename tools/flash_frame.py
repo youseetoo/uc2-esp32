@@ -4,6 +4,11 @@
     tools/build_frame_images.sh
     python tools/flash_frame.py build/fw-images [--port /dev/ttyUSB0] [--nodes 30 60] [--no-master]
 
+or with the images that GitHub has built for a pull request:
+
+    gh run download RUN -p 'firmware-images-*'
+    python tools/flash_frame.py firmware-images-*
+
 Stop ImSwitch first, the port has one owner. Needs pyserial and esptool; the Python environment of
 ImSwitch has both.
 
@@ -99,20 +104,26 @@ def port_users(port):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("folder", type=Path, help="build/fw-images of tools/build_frame_images.sh")
+    p.add_argument("folder", type=Path, nargs="+",
+                   help="build/fw-images of tools/build_frame_images.sh, or all firmware-images-* folders of one "
+                        "build on GitHub (gh run download)")
     p.add_argument("--port", help="serial port of the master (default: the only USB serial port)")
     p.add_argument("--nodes", type=int, nargs="*", help="only these CAN nodes")
     p.add_argument("--no-master", action="store_true", help="the master already runs this build")
     a = p.parse_args()
 
-    manifest = json.loads((a.folder / "version.json").read_text())
-    version = manifest["version"]
+    manifests = {folder: json.loads((folder / "version.json").read_text()) for folder in a.folder}
+    versions = {m["version"] for m in manifests.values()}
+    if len(versions) != 1:
+        sys.exit(f"the folders are of different builds: {sorted(versions)}")
+    version = versions.pop()
 
     def image(name):
-        if name not in manifest["files"]:
+        folder = next((f for f, m in manifests.items() if name in m["files"]), None)
+        if folder is None:
             sys.exit(f"{name} is not part of this build")
-        data = (a.folder / name).read_bytes()
-        if hashlib.sha256(data).hexdigest() != manifest["files"][name]["sha256"]:
+        data = (folder / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != manifests[folder]["files"][name]["sha256"]:
             sys.exit(f"{name} is not the file version.json describes")
         return data
 
@@ -125,9 +136,9 @@ def main():
 
     if not a.no_master:
         image(MASTER_IMAGE)
+        file = next(f / MASTER_IMAGE for f, m in manifests.items() if MASTER_IMAGE in m["files"])
         subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32", "--port", ports[0],
-                        "--baud", str(BAUD), "write_flash", "0x10000",
-                        str(a.folder / MASTER_IMAGE)], check=True)
+                        "--baud", str(BAUD), "write_flash", "0x10000", str(file)], check=True)
 
     master = Master(ports[0])
     wait_for("master", master.version, version, 30)

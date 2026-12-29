@@ -16,7 +16,7 @@
 #
 # CI sets UC2_FW_VERSION (.github/workflows/build-frame.yaml). Local builds
 # derive the same format from git: the exact v* tag when HEAD is tagged,
-# otherwise `git describe` + "-t<author time, UTC>", plus "-dirty" when tracked
+# otherwise `git describe` + "-t<commit time, UTC>", plus "-dirty" when tracked
 # files have uncommitted changes.
 #
 # The header is only rewritten when a string changes, so only the two files
@@ -45,7 +45,7 @@ def git_version():
     try:
         version = _git("describe", "--tags", "--match", "v*", "--abbrev=7", "--always", "HEAD")
         if version != tag:
-            ts = int(_git("show", "-s", "--format=%at", "HEAD"))  # author time, like CI's %ad
+            ts = int(_git("show", "-s", "--format=%ct", "HEAD"))  # commit time, like CI's %cd
             version += datetime.fromtimestamp(ts, timezone.utc).strftime("-t%Y%m%d%H%M%S")
         if subprocess.call(["git", "diff", "--quiet", "HEAD"], cwd=PROJECT_DIR) != 0:
             version += "-dirty"

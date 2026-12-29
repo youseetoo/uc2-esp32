@@ -66,7 +66,7 @@ done
 python3 tools/write_fw_manifest.py "$OUT" \
   --version "$(sed -n 's/^#define UC2_FW_VERSION "\(.*\)"$/\1/p' main/uc2_fw_version.h)" \
   --commit "$(git rev-parse HEAD)" \
-  --commit-time "$(TZ=UTC git show -s --format=%ad --date=format-local:'%Y-%m-%dT%H:%M:%SZ' HEAD)"
+  --commit-time "$(TZ=UTC git show -s --format=%cd --date=format-local:'%Y-%m-%dT%H:%M:%SZ' HEAD)"
 
 if [[ ${#failed[@]} -gt 0 ]]; then
   printf 'FAILED: %s\n' "${failed[@]}"

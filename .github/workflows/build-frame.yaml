@@ -54,8 +54,9 @@ jobs:
           TAG="$(git describe --tags --exact-match --match "v*" "$ACTUAL_SHA" 2>/dev/null || printf "")"
           # --always: fall back to the bare SHA when no v* tag is reachable (e.g. forks)
           VERSION="$(git describe --tags --match "v*" --abbrev=7 --always "$ACTUAL_SHA")"
-          # format-local (not format) so TZ=UTC applies; plain format: would use the author's timezone
-          TIMESTAMP="$(TZ=UTC git show -s --format=%ad --date=format-local:'t%Y%m%d%H%M%S' "$ACTUAL_SHA")"
+          # %cd, not %ad: a cherry-picked commit keeps its old author time, and ImSwitch would take the build for an older one.
+          # format-local (not format) so TZ=UTC applies; plain format: would use the committer's timezone
+          TIMESTAMP="$(TZ=UTC git show -s --format=%cd --date=format-local:'t%Y%m%d%H%M%S' "$ACTUAL_SHA")"
 
           if [[ "$VERSION" != "$TAG" ]]; then
             VERSION="$VERSION-$TIMESTAMP"
@@ -68,7 +69,7 @@ jobs:
           echo "version: $VERSION"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "commit=$ACTUAL_SHA" >> $GITHUB_OUTPUT
-          echo "commit_time=$(TZ=UTC git show -s --format=%ad --date=format-local:'%Y-%m-%dT%H:%M:%SZ' "$ACTUAL_SHA")" >> $GITHUB_OUTPUT
+          echo "commit_time=$(TZ=UTC git show -s --format=%cd --date=format-local:'%Y-%m-%dT%H:%M:%SZ' "$ACTUAL_SHA")" >> $GITHUB_OUTPUT
 
   build-fw-images:
     runs-on: ubuntu-latest

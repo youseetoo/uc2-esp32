@@ -12,11 +12,12 @@ protocol 3. Paths are relative to the repo root.
    `uc2cfg` (compile-time defaults for missing keys).
 4. `setupApp()`, in this order: `SerialProcess::setup()`, `State::setup()` (CAN bus power on), the
    setups that patch `OD_PERSIST_COMM` before the stack starts (`GpioCanSlave::setup`,
-   `PtzKeyboard::setup`, `SyncLatch::setupSlave` on motor slaves), `canopenModule.setup()`, the
-   module setups (each under its `#ifdef`, most also under `runtimeConfig.<module>`;
-   `GalvoController::setup()` only if `runtimeConfig.galvo`), then `RoutingTable::buildDefault()`,
-   `applyNvsOverrides()`, `logAll()`, the joystick/PTZ routers, `BuzzerController::setup()`, and the
-   event `start`.
+   `PtzKeyboard::setup`, `SyncLatch::setupSlave` on motor slaves), `FocusMotor::setup()` (the CAN
+   task asks for the position from its first ms on, so the stored one is loaded before it starts),
+   `canopenModule.setup()`, the other module setups (each under its `#ifdef`, most also under
+   `runtimeConfig.<module>`; `GalvoController::setup()` only if `runtimeConfig.galvo`), then
+   `RoutingTable::buildDefault()`, `applyNvsOverrides()`, `logAll()`, the joystick/PTZ routers,
+   `BuzzerController::setup()`, and the event `start`.
 5. `app_main()` starts task `loop` (`looper()`) pinned to core 1. `looper()` calls
    `esp_task_wdt_init(WDTIMEOUT /*10 s*/, true)` and subscribes itself; each pass: watchdog reset,
    `SerialProcess::loop()`, `DigitalInController::checkEmergencyStop()`, the enabled module `loop()`s,

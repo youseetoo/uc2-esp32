@@ -502,6 +502,16 @@ extern "C" void setupApp(void)
 	if (runtimeConfig.isSlave())
 		SyncLatch::setupSlave();
 #endif
+#ifdef USE_TCA9535
+	tca_controller::init_tca();
+#endif
+#ifdef MOTOR_CONTROLLER
+	// Must run BEFORE canopenModule.setup(): the CAN task asks for the position from its
+	// first ms on, and a stepper driver that has not got the stored one yet answers 0.
+	if (runtimeConfig.motor) {
+		FocusMotor::setup();
+	}
+#endif
 #ifdef CAN_CONTROLLER_CANOPEN
 	canopenModule.setup();
 #endif
@@ -513,14 +523,6 @@ extern "C" void setupApp(void)
 #endif
 	// FanController::setup() runs later, AFTER Tmp102Controller::setup()
 	// (which is responsible for Wire.begin() on the canopen-master build).
-#ifdef USE_TCA9535
-	tca_controller::init_tca();
-#endif
-#ifdef MOTOR_CONTROLLER
-	if (runtimeConfig.motor) {
-		FocusMotor::setup();
-	}
-#endif
 #ifdef ANALOG_IN_CONTROLLER
 	if (runtimeConfig.analogIn) {
 		AnalogInController::setup();

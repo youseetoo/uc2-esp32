@@ -1,5 +1,6 @@
 #include "TMCController.h"
 #include "../config/RuntimeConfig.h"
+#include "../serial/Reply.h"
 
 
 using namespace FocusMotor;
@@ -379,11 +380,10 @@ namespace TMCController
     cJSON *get(cJSON *jsonDocument)
     {
         // {"task":"/tmc_get", "axis":3}
-        int idx = driverIndex(cJsonTool::getJsonInt(jsonDocument, "axis"));
+        const int axis = cJsonTool::getJsonInt(jsonDocument, "axis");
+        int idx = driverIndex(axis);
         if (drivers[idx] == nullptr)
-        {
-            return jsonDocument;
-        }
+            return Reply::refuse(Reply::BAD_REQUEST, "no driver for axis %d on this board; ask at the USB port of the board that has the motor", axis);
 #ifdef TMC_CONTROLLER
         TMC2209Stepper &driver = *drivers[idx];
         UartLock lock;

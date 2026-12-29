@@ -5,7 +5,8 @@
 
 // What a handler returns is the body of the reply: the data of a _get, nothing
 // (ok()) for a command that was taken, or a refusal. The dispatcher in
-// SerialProcess.cpp adds "qid" and "ok"; nothing else does.
+// SerialProcess.cpp adds "qid" and "ok"; nothing else does. The body is a new object,
+// never the request itself: the dispatcher deletes both.
 namespace Reply
 {
     // The words a host acts on. The list is part of the protocol (DOCS/SERIAL_PROTOCOL.md).

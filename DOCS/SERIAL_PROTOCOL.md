@@ -181,12 +181,15 @@ Two scans run on the board itself, with the camera on its trigger pin. Both are 
   stand when the reply comes; the scan ends with `stopped`.
 - The scan ends at the first move that does not arrive, with the word of that move and a `message`
   where there is one. It takes no picture there. `frames` is the number of pictures triggered.
+- `{"stagescan": {"paused": 1}}` lets it wait before its next move, with the lights off, and
+  `{"paused": 0}` go on. A `nonstop` scan waits at the end of a row.
 - A light that does not switch ends the scan with `error`; the `message` says which.
 - A camera without a trigger cable: with `"hostTrigger": 1` the host triggers it when `cam` comes, then
   sends `{"task": "/motor_act", "stagescan": {"triggered": 0}}` with the number of the frame. The stage
   stands and the light is on until then, and `tPost` begins. After 5 s without it the scan ends with
   `error`.
 - A start that is left out is where the axis stands. 0 is the position 0.
+- A focus stack is a stage scan with `nZ` and `zStep`, and without `nX` and `nY`.
 
 ## Events
 

@@ -54,6 +54,7 @@ namespace StageScan
 
     static const uint32_t kHostMs = 5000;         // so long the light stays on for a host that does not trigger
     static volatile int32_t s_hostTriggered = -1; // the frame that the host triggered last
+    static volatile bool s_paused = false;        // the scan waits before its next move
 
     // A Stop ends it early
     static void pause(int ms)
@@ -183,6 +184,8 @@ namespace StageScan
 
     static MotionEnd moveTo(const Scan &s, const Place &to)
     {
+        while (s_paused && !Motion::scanStopped())
+            vTaskDelay(1);
         int handle;
         const MotionEnd end = startMove(s, to, handle);
         return end == MotionEnd::Open ? Motion::wait(handle) : end;
@@ -418,6 +421,11 @@ namespace StageScan
     {
         if (cJsonTool::getJsonBool(settings, "stopped"))
             return Motion::scanStop();
+        if (cJSON_HasObjectItem(settings, "paused"))
+        {
+            s_paused = cJsonTool::getJsonBool(settings, "paused");
+            return Reply::ok();
+        }
         if (cJSON_HasObjectItem(settings, "triggered"))
         {
             s_hostTriggered = cJsonTool::getJsonInt(settings, "triggered");
@@ -431,6 +439,7 @@ namespace StageScan
         if (refusal == nullptr)
         {
             s_hostTriggered = -1;
+            s_paused = false;
             for (int a = 0; a < 3; ++a)
                 if (!cJSON_HasObjectItem(settings, kStart[a]))
                     Motion::position(kAxes[a], s->start.at[a]);

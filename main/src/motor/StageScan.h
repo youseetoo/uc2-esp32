@@ -12,6 +12,7 @@ namespace StageScan
     // get where it should, with the end of that move, and at a light that does not switch, with
     // "error". Positions and steps in motor steps:
     //   {"stopped":1}                                        stops the scan that runs
+    //   {"paused":1}, {"paused":0}                           waits before the next move, lights off; goes on
     //   {"triggered":17}                                     the host has triggered the camera for frame 17
     //   {"xStart":0,"yStart":0,"zStart":0,                   without one: from where the axis stands
     //    "xStep":500,"yStep":500,"zStep":100,"nX":5,"nY":5,"nZ":3,"zicZac":1,

@@ -567,13 +567,18 @@ namespace Motion
             const Route *route = routeOf(axis);
             if (route == nullptr)
                 continue;
+            bool open; // read first: once it is over, the report below is the one that says so
+            {
+                Lock table(s_table);
+                open = s_requests.isOpen(axis);
+            }
             LastReport last = lastReport(*route, axis);
 #ifdef CAN_CONTROLLER_CANOPEN
             if (route->where == Route::REMOTE && CANopenModule::protocolOf(route->nodeId) != UC2_PROTOCOL)
                 last = LastReport(); // it says something else with the same bytes
 #endif
             cJSON *s = addAxis(steppers, axis, last.seen ? cJSON_CreateNumber(last.report.position) : cJSON_CreateNull());
-            cJSON_AddNumberToObject(s, "moving", last.report.moving ? 1 : 0);
+            cJSON_AddNumberToObject(s, "moving", last.report.moving || open ? 1 : 0);
             cJSON_AddNumberToObject(s, "homed", last.report.homed ? 1 : 0);
             cJSON_AddNumberToObject(s, "limit", last.report.limit);
             cJSON_AddNumberToObject(s, "fresh", fresh(last) ? 1 : 0);

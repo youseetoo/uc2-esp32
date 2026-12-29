@@ -57,8 +57,10 @@ static void test_reached_once_and_after_the_reply()
     // the board still reports the command before, which had reached its target
     m.update(1, report(19, MotionEnd::Reached, 0), 1010, 1010);
     CHECK(!m.nextEnded(r));
+    CHECK(m.isOpen(1) && !m.isOpen(2));
     m.update(1, report(20, MotionEnd::Open, 50), 1020, 1020);
     m.update(1, report(20, MotionEnd::Reached, 100), 1500, 1500);
+    CHECK(!m.isOpen(1));
     CHECK(!m.nextEnded(r)); // no end before the reply
     m.replied(6);
     CHECK(!m.nextEnded(r));

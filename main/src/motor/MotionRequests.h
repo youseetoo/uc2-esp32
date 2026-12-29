@@ -128,6 +128,10 @@ public:
             finish(axis, MotionEnd::Error, report.position);
     }
 
+    // This axis has a command whose end is not known. It counts as moving, also while
+    // its board still reports the command before.
+    bool isOpen(int axis) { return openOn(axis) != nullptr; }
+
     void replied(int qid)
     {
         for (Request &r : requests_)

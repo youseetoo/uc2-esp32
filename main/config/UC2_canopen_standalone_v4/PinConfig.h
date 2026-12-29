@@ -162,13 +162,13 @@ struct UC2_canopen_standalone_v4 : PinConfig
      // CANopen device routing (DeviceRouter / RoutingTable)
      // ─────────────────────────────────────────────────────────────────────
      // Make routing fully explicit so the RoutingTable does not rely on
-     // pin-availability inference. This master keeps motors/lasers 0-3
-     // local and forwards laser 4 + the LED array to the illumination
+     // pin-availability inference. This master keeps the motors and lasers
+     // 1-3 local and forwards laser 4 + the LED array to the illumination
      // satellite board over CAN.
      int8_t ROUTE_MOTOR[4] = {0, 0, 0, 0};  // A,X,Y,Z native (FastAccelStepper) // TODO: enlarge to 10 entries?
      int8_t ROUTE_HOME[4]  = {0, 0, 0, 0};  // TODO: enlarge to 10 entries?
      int8_t ROUTE_TMC[4]   = {0, 0, 0, 0}; // TODO: enlarge to 10 entries?
-     int8_t ROUTE_LASER[4] = {0, 0, 0, 0};  // lasers 0-3 native // TODO: enlarge to 10 entries?
+     int8_t ROUTE_LASER[4] = {2, 0, 0, 0};  // lasers 1-3 native, no pin for laser 0 // TODO: enlarge to 10 entries?
      int8_t ROUTE_GALVO     = 1;            // remote
 
      // Laser id 4 → REMOTE on illumination board (CAN_ID_LED_0 = 30, sub 0x01)

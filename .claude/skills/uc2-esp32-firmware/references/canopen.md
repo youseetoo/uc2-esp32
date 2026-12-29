@@ -20,9 +20,10 @@ sync), main/src/canopen/DeviceRouter.cpp (master side of each command), lib/uc2_
 - Heartbeat producer 1000 ms (`x1017` in OD.c); SDO server and client timeouts 5000 ms (needed for
   OTA block transfers).
 - Liveness: `TWAI_ctrl` stamps `s_nodeLastSeenMs[node]` on any frame from a node.
-  `isNodeReachable()` = heard within 5 s and no bus error in the last second. `writeSDO()` and
-  `readSDO()` only skip nodes never heard from (`canReachForSDO()`) and mark a node absent again
-  when a transfer got no answer at all. A node that booted before the master is reachable after its
+  `isNodeReachable()` = heard within 5 s, and the bus is not silent (errors in the last second and no
+  frame through since). `writeSDO()` and `readSDO()` only skip nodes never heard from
+  (`canReachForSDO()`), and all of them while the bus is silent; they mark a node absent again when a
+  transfer got no answer at all. A node that booted before the master is reachable after its
   next heartbeat.
 - Identity in OD.c: vendor 0x1234, product 1 (the registry and EDS say 0x55C2 / 0x00010001).
 

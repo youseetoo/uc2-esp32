@@ -132,10 +132,11 @@ typedef struct { twai_message_t message; } CANMessages;
 static SemaphoreHandle_t CAN_ctrl_task_sem;
 static SemaphoreHandle_t s_sdoMutex = NULL;
 
-// Updated whenever the TWAI driver reports a BUS_ERROR alert (e.g. missing
-// ACK because no other node is on the bus).  Used by isNodeReachable() to
-// fast-fail SDO writes when the bus is unhealthy — avoids burning ~500 ms
-// per write timeout when the cable is unplugged.
+// When the bus last had an error, 0 once a frame has come through since: errors
+// alone mean that nobody is there (no ACK, the cable is unplugged), and commands
+// fail at once instead of after ~500 ms each. A single error means nothing, the
+// controller repeats the frame; a board that starts makes some. They must not
+// hold up a Stop.
 static volatile uint32_t s_lastBusErrorMs = 0;
 static volatile uint32_t s_lastTxOkMs = 0;   // a frame of ours that another node acknowledged
 
@@ -594,9 +595,8 @@ void CANopenModule::CAN_ctrl_task(void* arg)
             twai_reconfigure_alerts(CAN_CTRL_ALERTS, NULL);
         }
 
-        // Transient bus frame errors (e.g. no ACK when master absent) are
-        // polled from the driver's counter rather than taken as alerts: see
-        // CAN_CTRL_ALERTS for why.
+        // Bus errors are polled from the driver's counter rather than taken as
+        // alerts: see CAN_CTRL_ALERTS for why.
         {
             static uint32_t lastBusErrCount = 0;
             twai_status_info_t st;
@@ -605,6 +605,8 @@ void CANopenModule::CAN_ctrl_task(void* arg)
                 lastBusErrCount = st.bus_error_count;
                 s_lastBusErrorMs = millis();
             }
+            if (alerts & (TWAI_ALERT_TX_SUCCESS | TWAI_ALERT_RX_DATA))
+                s_lastBusErrorMs = 0;
         }
         // No vTaskDelay here: twai_read_alerts() at the top of the loop is
         // the blocking point (1 tick max), so this task never spins.

@@ -218,31 +218,26 @@ extern "C" void looper(void *p)
 #ifdef DIGITAL_IN_CONTROLLER
 		if (runtimeConfig.digitalIn) {
 			DigitalInController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef DIAL_CONTROLLER
 		if (runtimeConfig.dial) {
 			DialController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef TMC_CONTROLLER
 		if (runtimeConfig.tmc) {
 			TMCController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef LASER_CONTROLLER
 		if (runtimeConfig.laser) {
 			LaserController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef LED_CONTROLLER
 		if (runtimeConfig.led) {
 			LedController::loop();
-			vTaskDelay(1);
 		}
 		SignalController::loop();
 #endif
@@ -250,48 +245,41 @@ extern "C" void looper(void *p)
 #ifdef MESSAGE_CONTROLLER
 		if (runtimeConfig.message) {
 			MessageController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef BLUETOOTH
 		if (runtimeConfig.bluetooth) {
 			checkBtButtonLongPress();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef MOTOR_CONTROLLER
 		if (runtimeConfig.motor) {
 			FocusMotor::loop();
-			vTaskDelay(1);
 		}
 		Motion::loop(); // a CAN master may have no motors of its own
 #endif
 #ifdef I2C_MASTER
 		i2c_master::loop();
-		vTaskDelay(1);
+		vTaskDelay(1); // it counts the passes
 #endif
 #ifdef PID_CONTROLLER
 		if (runtimeConfig.pid) {
 			PidController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef SCANNER_CONTROLLER
 		if (runtimeConfig.scanner) {
 			ScannerController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef GALVO_CONTROLLER
 		if (runtimeConfig.galvo) {
 			GalvoController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef HEAT_CONTROLLER
 		if (runtimeConfig.heat) {
 			HeatController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef TMP102_CONTROLLER
@@ -318,7 +306,6 @@ extern "C" void looper(void *p)
 #endif
 #ifdef GPIO_CAN_SLAVE_CONTROLLER
 		GpioCanSlave::loop();
-		vTaskDelay(1);
 #endif
 
 
@@ -329,7 +316,8 @@ extern "C" void looper(void *p)
 			log_i("free heap: %lu", (unsigned long)ESP.getFreeHeap());
 			lastHeapUpdateTime = esp_timer_get_time();
 		}
-		// Allow other tasks to run and reset the WDT
+		// Lets the other tasks run. No pause per module: a request of the host and a command from the
+		// CAN bus wait for a whole pass.
 		vTaskDelay(pdMS_TO_TICKS(1));
 	}
 	vTaskDelete(NULL);

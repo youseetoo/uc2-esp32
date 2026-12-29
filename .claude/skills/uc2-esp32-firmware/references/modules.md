@@ -42,8 +42,9 @@ Not compiled at all (not listed in CMakeLists.txt): analogout/, image/, i2c/tca9
   `act(cJSON*)`, `get(cJSON*)`. `act`/`get` return the body of the reply as a new `cJSON*`: data,
   `Reply::ok()` or `Reply::refuse(word, message)` (serial/Reply.h). `qid` and `ok` are added by
   the caller, which also deletes it. Older modules return an `int`: below 0 = refused.
-- Called from main.cpp: setup in `setupApp()`, loop in `looper()` followed by `vTaskDelay(1)`, both
-  under `#ifdef <FLAG>` and usually `if (runtimeConfig.<module>)`.
+- Called from main.cpp: setup in `setupApp()`, loop in `looper()`, both under `#ifdef <FLAG>` and usually
+  `if (runtimeConfig.<module>)`. No pause in or after a `loop()`: `looper()` pauses once per pass, and the
+  requests of the host wait for the whole pass. Go by the time, not by the number of passes.
 - JSON helpers: `cJsonTool::getJsonInt(doc, "key", default)` (main/cJsonTool.h) reads numbers only
   (`true` reads as the default). `cJSON_GetObjectItem()` is case-insensitive,
   `cJSON_GetObjectItemCaseSensitive()` is not; the code uses both.

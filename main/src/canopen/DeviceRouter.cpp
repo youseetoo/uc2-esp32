@@ -200,7 +200,8 @@ cJSON* DeviceRouter::handleLaserAct(cJSON* doc) {
             ? StrobeRoute::test(laserid, (uint32_t)flashes, widthUs > 0 ? (uint32_t)widthUs : 10u,
                                 (uint32_t)std::max(0, cJsonTool::getJsonInt(strobeItem, "periodMs", 100)))
             : StrobeRoute::configure(laserid, enable, (uint32_t)delayUs, widthUs > 0 ? (uint32_t)widthUs : 20u);
-        cJSON* resp = r.ok ? Reply::ok() : Reply::refuse(Reply::BAD_REQUEST, "%s", r.error ? r.error : "strobe refused");
+        cJSON* resp = r.ok ? Reply::ok() : Reply::refuse(r.silent ? Reply::UNREACHABLE : Reply::BAD_REQUEST,
+                                                          "%s", r.error ? r.error : "strobe refused");
         cJSON_AddItemToObject(resp, "strobe", StrobeRoute::toJson(r));
         return resp;
     }

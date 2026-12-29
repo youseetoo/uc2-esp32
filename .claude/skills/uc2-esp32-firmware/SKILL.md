@@ -56,7 +56,7 @@ What goes over the port: DOCS/SERIAL_PROTOCOL.md.
 1. Host sends one JSON object per line. `SerialProcess::loop()` (task `loop`, core 1) reads lines of up
    to 8 KB; one that is no JSON object is dropped and counted (`dropped` in `/state_get`).
 2. Request -> queue (16; when it is full: refused with `busy`) -> task `requests` -> `run(task, request)`,
-   strictly one after the other.
+   one after the other. Only the bus scan lets the ones behind it pass (`letOthersPass()`).
 3. `run()` first calls `DeviceRouter::routeCommand()`: motor, laser, home, ledarr, galvo, tmc
    (each only if its `*_CONTROLLER`/`HOME_MOTOR` flag is compiled in), digital I/O, gpio, i2c, ptz,
    joystick, `/state_act`, `/ota_start`. Everything else goes through the `else if` chain in

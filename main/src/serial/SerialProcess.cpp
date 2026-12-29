@@ -179,21 +179,41 @@ namespace SerialProcess
 		send(line);
 	}
 
+	static const char *taskOf(const cJSON *request)
+	{
+		return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(request, "task"));
+	}
+
+	static void handle(cJSON *request)
+	{
+		const char *task = taskOf(request);
+		log_i("Request %s", task ? task : "without a task");
+		const int qid = cJsonTool::getJsonInt(request, "qid");
+		reply(qid, task ? run(task, request) : Reply::refuse(Reply::BAD_REQUEST, "a request needs a \"task\""));
+#ifdef MOTOR_CONTROLLER
+		Motion::replied(qid);
+#endif
+		cJSON_Delete(request);
+	}
+
 	static void requestTask(void *)
 	{
 		cJSON *request;
 		for (;;)
+			if (xQueueReceive(requests, &request, portMAX_DELAY) == pdTRUE)
+				handle(request);
+	}
+
+	void letOthersPass()
+	{
+		cJSON *next;
+		while (xQueuePeek(requests, &next, 0) == pdTRUE)
 		{
-			if (xQueueReceive(requests, &request, portMAX_DELAY) != pdTRUE)
-				continue;
-			const char *task = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(request, "task"));
-			log_i("Request %s", task ? task : "without a task");
-			const int qid = cJsonTool::getJsonInt(request, "qid");
-			reply(qid, task ? run(task, request) : Reply::refuse(Reply::BAD_REQUEST, "a request needs a \"task\""));
-#ifdef MOTOR_CONTROLLER
-			Motion::replied(qid);
-#endif
-			cJSON_Delete(request);
+			const char *task = taskOf(next);
+			if (task && (strcmp(task, can_act_endpoint) == 0 || strcmp(task, ota_start_endpoint) == 0))
+				return;
+			xQueueReceive(requests, &next, 0);
+			handle(next);
 		}
 	}
 

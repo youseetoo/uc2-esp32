@@ -1897,6 +1897,11 @@ cJSON* CANopenModule::act(cJSON* doc)
     if (scanItem && (cJSON_IsTrue(scanItem) ||
                      (cJSON_IsNumber(scanItem) && scanItem->valueint != 0)))
     {
+        // All the reads together take about a second
+        const auto readString = [](uint8_t nodeId, uint16_t index, char* out, size_t outSize) {
+            SerialProcess::letOthersPass();
+            return readNodeString(nodeId, index, out, outSize);
+        };
         cJSON* arr = cJSON_CreateArray();
         // Dedupe nodeIds; remember the first route-type we saw per node.
         struct Entry { uint8_t nodeId; UC2::RouteEntry::Type type; };
@@ -1973,14 +1978,14 @@ cJSON* CANopenModule::act(cJSON* doc)
             // by reachability already; absent nodes are skipped (no stall).
             if (reachable) {
                 char tmp[64];
-                if (readNodeString(seen[i].nodeId, UC2_OD::BUILD_TIMESTAMP, tmp, sizeof(tmp)))
+                if (readString(seen[i].nodeId, UC2_OD::BUILD_TIMESTAMP, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "build", tmp);
-                if (readNodeString(seen[i].nodeId, UC2_OD::FIRMWARE_VERSION_STRING, tmp, sizeof(tmp)))
+                if (readString(seen[i].nodeId, UC2_OD::FIRMWARE_VERSION_STRING, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "fwVersion", tmp);
                 // Absent on nodes built before 0x2501 was exposed (SDO abort).
-                if (readNodeString(seen[i].nodeId, UC2_OD::BOARD_NAME, tmp, sizeof(tmp)))
+                if (readString(seen[i].nodeId, UC2_OD::BOARD_NAME, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "fwImage", tmp);
-                if (readNodeString(seen[i].nodeId, UC2_OD::MAC_ADDRESS, tmp, sizeof(tmp)))
+                if (readString(seen[i].nodeId, UC2_OD::MAC_ADDRESS, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "mac", tmp);
                 cJSON_AddNumberToObject(dev, "uc2", protocolOf(seen[i].nodeId));
             }
@@ -2024,7 +2029,7 @@ cJSON* CANopenModule::act(cJSON* doc)
                     if (seen[i].nodeId == (uint8_t)nid) { already = true; break; }
                 if (already) continue;
                 char macStr[40];
-                if (!readNodeString((uint8_t)nid, UC2_OD::MAC_ADDRESS, macStr, sizeof(macStr)))
+                if (!readString((uint8_t)nid, UC2_OD::MAC_ADDRESS, macStr, sizeof(macStr)))
                     continue;   // no response → not present
                 cJSON* dev = cJSON_CreateObject();
                 cJSON_AddNumberToObject(dev, "canId",         nid);
@@ -2034,14 +2039,14 @@ cJSON* CANopenModule::act(cJSON* doc)
                 cJSON_AddStringToObject(dev, "mac",           macStr);
                 cJSON_AddNumberToObject(dev, "uc2",           protocolOf((uint8_t)nid));
                 char tmp[64];
-                if (readNodeString((uint8_t)nid, UC2_OD::BUILD_TIMESTAMP, tmp, sizeof(tmp)))
+                if (readString((uint8_t)nid, UC2_OD::BUILD_TIMESTAMP, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "build", tmp);
-                if (readNodeString((uint8_t)nid, UC2_OD::FIRMWARE_VERSION_STRING, tmp, sizeof(tmp)))
+                if (readString((uint8_t)nid, UC2_OD::FIRMWARE_VERSION_STRING, tmp, sizeof(tmp)))
                     cJSON_AddStringToObject(dev, "fwVersion", tmp);
                 // Name the node after its image: "esp32_UC2_canopen_slave_ledpanel_release.bin"
                 // -> "ledpanel", "..._slave_gpio_led_release.bin" -> "gpio_led".
                 char kind[32] = "unrouted";
-                if (readNodeString((uint8_t)nid, UC2_OD::BOARD_NAME, tmp, sizeof(tmp))) {
+                if (readString((uint8_t)nid, UC2_OD::BOARD_NAME, tmp, sizeof(tmp))) {
                     cJSON_AddStringToObject(dev, "fwImage", tmp);
                     const char* p = strstr(tmp, "_slave_");
                     if (p) {

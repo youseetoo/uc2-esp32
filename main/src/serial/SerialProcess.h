@@ -18,5 +18,10 @@ namespace SerialProcess
     // many were lost. Takes the fields over.
     void event(const char *name, cJSON *fields = nullptr);
 
+    // For a request that takes long, between its steps: runs the requests that wait behind it,
+    // in their order, up to one for the boards on the bus themselves. So a Stop does not wait
+    // for a bus scan.
+    void letOthersPass();
+
     uint32_t droppedLines(); // lines from the host that were no JSON object
 }

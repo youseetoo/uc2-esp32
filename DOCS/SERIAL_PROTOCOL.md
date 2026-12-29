@@ -30,6 +30,8 @@ The board sends three kinds of line. One key tells them apart.
 
 - The reply comes before the end. Neither is ever dropped. The end can come right after the reply: a
   move of length 0 is over at once.
+- The board answers one request after the other, in the order they came. Only the bus scan, which takes
+  about a second, lets later requests pass, so that a Stop does not wait for it.
 - `"ok": 1` comes with the data you asked for. `"ok": 0` means that nothing was done; it comes with
   `error`, one of the words below, and a `message` for people.
 - An event is dropped when the host reads too slowly. The next one then has `lost`, the number of
@@ -66,7 +68,7 @@ new one.
 
 The master and the boards on its CAN bus must have the same number. The bus scan
 `{"task": "/can_act", "qid": 2, "scan": true}` names it for every node (`uc2`; 1 = older than the
-number itself, 0 = no answer). The master moves no motor of a node with another number, but it can
+number itself, 0 or missing = no answer). The master moves no motor of a node with another number, but it can
 update it.
 
 ## Motion

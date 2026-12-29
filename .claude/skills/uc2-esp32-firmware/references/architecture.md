@@ -26,7 +26,7 @@ protocol 3. Paths are relative to the repo root.
 | Task | Created in | Core | Priority | Job |
 |---|---|---|---|---|
 | `loop` | main.cpp `app_main` | 1 | `pinConfig.DEFAULT_TASK_PRIORITY` (0) | reads the serial port, module loops, ends of motions (`Motion::loop`), pending CAN commands (`CANopenModule::loop`) |
-| `requests` | `SerialProcess::setup` | any | 0 | runs one request after the other and sends its reply; on a master the SDO writes block here, and with them the requests behind |
+| `requests` | `SerialProcess::setup` | any | 0 | runs one request after the other and sends its reply; on a master the SDO writes block here, and with them the requests behind, also a Stop |
 | `serialout` | `SerialProcess::setup` | the core that ran setup: 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y` in all `sdkconfig.UC2_canopen_*`) | 1 | writes the lines; pinned because HWCDC writes from the other core lost data (comment in `SerialProcess::setup`) |
 | `TWAI_ctrl` | `CANopenModule::setup` | any | 5 | TWAI driver, 32-frame RX/TX queues, bus-off recovery, node liveness, TPDO2 sniffers on the master |
 | `CO_MAIN` | `CANopenModule::setup` | any | 3 | CANopenNode init and communication resets (6000 B stack) |
@@ -43,6 +43,8 @@ DOCS/SERIAL_PROTOCOL.md describes what goes over the port. In the code:
   request that does not fit is refused with `busy` right there.
 - `requestTask()` takes one request after the other: `run()`, `reply()`, `Motion::replied(qid)` (the end
   of a motion never overtakes its reply), then it deletes the request.
+- A handler that needs a second or more calls `letOthersPass()` between its steps, as the bus scan does: it
+  runs what waits, in order, up to a `/can_act` or `/ota_start`. The stack then holds two requests.
 - `run()` asks `DeviceRouter::routeCommand(task, doc)` first (main/src/canopen/DeviceRouter.cpp, compiled in
   every build; `nullptr` = not mine), then the `else if` chain, mostly gated by `runtimeConfig.<module>`,
   then refuses with `unknown_task`.

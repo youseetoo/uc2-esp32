@@ -52,7 +52,7 @@ Not compiled at all (not listed in CMakeLists.txt): analogout/, image/, i2c/tca9
 1. Endpoint string in Endpoints.h, inside the module's `#ifdef` when it only exists with the module:
    `__attribute__ ((unused)) static const char* foo_act_endpoint = "/foo_act";`
 2. Handler: parse the request and return the body of the reply, see above. It holds up every request
-   behind it, so it does not wait for long; what comes later is an event (`SerialProcess::event`).
+   behind it, also a Stop, so it does not wait for long; what comes later is an event (`SerialProcess::event`).
 3. Dispatch: in `run()` of SerialProcess.cpp, under `#ifdef FOO_CONTROLLER`, add
    `else if (runtimeConfig.foo && strcmp(task, foo_act_endpoint) == 0) return body(FooController::act(jsonDocument));`
    before the last line.

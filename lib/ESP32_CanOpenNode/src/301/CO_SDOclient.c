@@ -792,6 +792,11 @@ CO_SDO_return_t CO_SDOclientDownload(CO_SDOclient_t *SDO_C,
                          * Re-transmit data after erroneous segment. */
                         CO_fifo_altBegin(&SDO_C->bufFifo,
                                          (size_t)SDO_C->CANrxData[1] * 7);
+                        /* Count these bytes once only, or sizeTran exceeds
+                         * sizeInd at the end and the transfer is aborted. */
+                        SDO_C->sizeTran -= (size_t)(SDO_C->block_seqno
+                                         - SDO_C->CANrxData[1]) * 7
+                                         - SDO_C->block_noData;
                         SDO_C->finished = false;
                     }
                     else if (SDO_C->CANrxData[1] > SDO_C->block_seqno) {

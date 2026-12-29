@@ -113,6 +113,7 @@ connected board.
   host compiler on PATH; outputs go to `$TMPDIR/uc2_native_tests`). Covered headers (main/src/):
   canopen/ SyncFilter.h, OtaImage.h; motor/ MotionRequests.h, MotionReport.h, StageScanOrder.h,
   StrobeSweepLogic.h, HardLimitDirection.h, JoystickAxis.h; laser/StrobeTiming.h; ledpanel/PanelLogic.h.
+  test_sdo_block.cpp runs both ends of a firmware download of lib/ESP32_CanOpenNode and loses frames.
   Harness: test/native/test_harness.h (`CHECK`, `FINISH`).
   New test: add `test_<name>.cpp` and its name to the loop in run.sh.
 - `python tools/test_flash_frame.py`: what `flash_frame.py` says when a board does not answer.

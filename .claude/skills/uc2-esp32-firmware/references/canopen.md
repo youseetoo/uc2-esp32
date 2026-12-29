@@ -8,7 +8,8 @@ sync), main/src/canopen/DeviceRouter.cpp (master side of each command), lib/uc2_
 ## Stack
 - `lib/ESP32_CanOpenNode`: CANopenNode v4 for the ESP32 TWAI. Its `library.json` excludes its own
   trainer `src/OD.c` (`"-<OD.c>"`); stack options in `src/CO_driver_target.h` (SDO client with
-  segmented + block transfer, 1024 B buffers).
+  segmented + block transfer, 1024 B buffers). Changed here, keep it when the library is replaced:
+  `301/CO_SDOclient.c` counts the bytes of a repeated part once, so an update survives a lost frame.
 - `lib/uc2_od`: the OD of every CANopen build (master and slaves link the same table). Both libs
   are pulled with `symlink://lib/uc2_od` and `symlink://lib/ESP32_CanOpenNode` in `lib_deps`
   (`lib_ldf_mode = deep+`).

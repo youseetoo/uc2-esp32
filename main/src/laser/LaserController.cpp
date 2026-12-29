@@ -587,13 +587,15 @@ namespace LaserController
 			//          0 = LOCAL (on-board GPIO),
 			//          1 = REMOTE (forward over CAN to the CAN_ID_* node),
 			//          2 = OFF (disabled)
-			// Check for local vs remote routing through the ROUTE_LASER table (0 local, 1 remote, 2 off)
-			if (pinConfig.ROUTE_LASER[i] == 2) // OFF
+			// Check for local vs remote routing through the ROUTE_LASER table (0 local, 1 remote, 2 off).
+			// It has the ids 0 to 3, and id 4 has an entry of its own.
+			const int8_t route = i < 4 ? pinConfig.ROUTE_LASER[i] : i == 4 ? pinConfig.ROUTE_LASER_4 : 0;
+			if (route == 2) // OFF
 			{
 				log_i("LASERid %i is set to OFF in ROUTE_LASER, skipping setup", i);
 				continue;
 			}
-			else if (pinConfig.ROUTE_LASER[i] == 1) // REMOTE
+			else if (route == 1) // REMOTE
 			{
 				log_i("LASERid %i is set to REMOTE in ROUTE_LASER, skipping local setup", i);
 				continue;

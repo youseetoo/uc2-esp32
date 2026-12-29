@@ -238,7 +238,7 @@ namespace Motion
         uint8_t ids[MOTOR_AXIS_COUNT] = {0};
         {
             Lock sender(s_sender);
-            for (int axis = 0; axis < MOTOR_AXIS_COUNT; axis++)
+            for (int axis = MOTOR_AXIS_COUNT - 1; axis >= 0; axis--) // Z first, it can hit the sample
             {
                 routes[axis] = (axes & bit(axis)) ? routeOf(axis) : nullptr;
                 if (routes[axis])

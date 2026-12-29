@@ -7,10 +7,15 @@
 
 namespace OtaImage
 {
-    // Every image carries its own name (UC2_FW_IMAGE) at this offset of the .bin file, right
-    // behind ESP-IDF's app description (State.cpp).
-    constexpr size_t NAME_OFFSET = 0x120;
-    constexpr size_t NAME_SIZE = 64;
+    // Every image says at this offset of the .bin file what it is, right behind ESP-IDF's app
+    // description (State.cpp). ImSwitch reads it too, before it flashes an image.
+    constexpr size_t TAG_OFFSET = 0x120;
+    struct Tag
+    {
+        char name[63];    // UC2_FW_IMAGE
+        uint8_t protocol; // UC2_PROTOCOL; 0 in images from before this byte
+    };
+    static_assert(sizeof(Tag) == 64, "its place in the file is fixed");
 
     // "esp32_UC2_canopen_slave_motor_release_motY.bin" -> "UC2_canopen_slave_motor", axis 'Y'.
     // _release and _debug are the same board.
@@ -52,10 +57,10 @@ namespace OtaImage
     // The name an image carries, or nullptr when it carries none (built before this check)
     inline const char *nameIn(const uint8_t *image, size_t size)
     {
-        if (size < NAME_OFFSET + NAME_SIZE)
+        if (size < TAG_OFFSET + sizeof(Tag))
             return nullptr;
-        const char *name = (const char *)image + NAME_OFFSET;
-        return strncmp(name, "esp32_", 6) == 0 && memchr(name, 0, NAME_SIZE) ? name : nullptr;
+        const char *name = ((const Tag *)(image + TAG_OFFSET))->name;
+        return strncmp(name, "esp32_", 6) == 0 && memchr(name, 0, sizeof(Tag::name)) ? name : nullptr;
     }
 
     // A node takes images of its own role only. A motor image must also be of the node's axis:

@@ -168,7 +168,8 @@ What goes over the port: DOCS/SERIAL_PROTOCOL.md.
   `python tools/ota/canopen_ota_serial.py --port <master> --baud 921600 --node <id> --binary <bin>`,
   or from a USB-CAN adapter `python tools/canopen/uc2_ota_can.py --node <id> --binary <bin>
   --waveshare [--channel <port>]`. The master has no OTA partitions (custom_partition.csv): USB only.
-  The master refuses an image of another role or axis than the node's (`wrong_image`, OtaImage.h). A new
+  An image says at 0x120 of its file what it is: 63 bytes of name, one with the protocol. The master refuses
+  one of another role or axis than the node's (`wrong_image`, OtaImage.h), ImSwitch one of another protocol. A new
   image that does not get onto the bus gives way to the one before it (CanOpenOTA.cpp, probation).
 
 ## Galvo scanner: real-time rules (scanner/HighSpeedScannerCore.cpp)

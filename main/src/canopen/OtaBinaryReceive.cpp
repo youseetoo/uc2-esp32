@@ -73,7 +73,7 @@ void cleanup() {
 // chunk is compared with the image the node runs. A node too old to report its image gets any.
 bool imageFitsNode() {
     const char* name = OtaImage::nameIn(s_chunk, s_chunkPos);
-    char nodeImage[OtaImage::NAME_SIZE] = "";
+    char nodeImage[sizeof(OtaImage::Tag)] = "";
     CANopenModule::readNodeString(s_nodeId, UC2_OD::BOARD_NAME, nodeImage, sizeof(nodeImage));
     if (name && (!nodeImage[0] || OtaImage::fits(name, nodeImage, s_nodeId))) return true;
     char err[224];

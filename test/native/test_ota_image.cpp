@@ -40,10 +40,10 @@ static void test_name_in_image()
     static uint8_t image[4096];
     memset(image, 0xAB, sizeof(image));
     CHECK(OtaImage::nameIn(image, sizeof(image)) == nullptr);
-    strcpy((char *)image + OtaImage::NAME_OFFSET, "esp32_UC2_canopen_slave_led_release.bin");
+    strcpy((char *)image + OtaImage::TAG_OFFSET, "esp32_UC2_canopen_slave_led_release.bin");
     CHECK(OtaImage::nameIn(image, sizeof(image)) != nullptr);
     CHECK(OtaImage::nameIn(image, 0x130) == nullptr);
-    memset(image + OtaImage::NAME_OFFSET + 6, 'x', OtaImage::NAME_SIZE); // no end
+    memset(image + OtaImage::TAG_OFFSET + 6, 'x', sizeof(OtaImage::Tag)); // no end
     CHECK(OtaImage::nameIn(image, sizeof(image)) == nullptr);
 }
 

@@ -1,6 +1,7 @@
 #include <PinConfig.h>
 #include "State.h"
 #include "uc2_fw_version.h"
+#include "../canopen/OtaImage.h"
 #include "../serial/Protocol.h"
 #include "../serial/Reply.h"
 #include "../serial/SerialProcess.h"
@@ -23,10 +24,10 @@
 #include "../digitalin/DigitalInController.h"
 #endif
 
-// This image's name, also at a fixed place in the .bin file: ESP-IDF links this section right behind
-// its app description. The master reads it there before it sends an image to a node (OtaImage.h).
-extern const char UC2_IMAGE_NAME[64];
-__attribute__((section(".rodata_custom_desc"))) const char UC2_IMAGE_NAME[64] = UC2_FW_IMAGE;
+// What this image is, at a fixed place in the .bin file: ESP-IDF links this section right behind its
+// app description. The master and ImSwitch read it there before they flash an image (OtaImage.h).
+extern const OtaImage::Tag UC2_IMAGE_TAG;
+__attribute__((section(".rodata_custom_desc"))) const OtaImage::Tag UC2_IMAGE_TAG = {UC2_FW_IMAGE, UC2_PROTOCOL};
 
 namespace State
 {
@@ -162,7 +163,7 @@ namespace State
 		cJSON *doc = cJSON_CreateObject();
 		cJSON_AddNumberToObject(doc, "uc2", UC2_PROTOCOL);
 		cJSON_AddStringToObject(doc, "firmware", UC2_FW_VERSION);
-		cJSON_AddStringToObject(doc, "image", UC2_IMAGE_NAME);
+		cJSON_AddStringToObject(doc, "image", UC2_IMAGE_TAG.name);
 		cJSON_AddStringToObject(doc, "board", pinConfig.pindefName);
 		cJSON_AddStringToObject(doc, "role", runtimeConfig.isMaster() ? "master" : runtimeConfig.isSlave() ? "node" : "standalone");
 		if (runtimeConfig.hasCan())

@@ -959,10 +959,18 @@ static void axisEmcyRxCallback(const uint16_t ident, const uint16_t errorCode,
                        ? (uint8_t)(errorBit - CO_EM_MANUFACTURER_START)
                        : errorBit;
     int32_t posErr = (int32_t)infoCode;
+    // The board counts its own motors; the host knows the axis by the number it has here
+    int id = -1;
+    for (uint8_t i = 0; i < MOTOR_AXIS_COUNT; i++)
+    {
+        const UC2::RouteEntry *r = UC2::RoutingTable::find(UC2::RouteEntry::MOTOR, i);
+        if (r && r->where == UC2::RouteEntry::REMOTE && r->nodeId == node && (id < 0 || r->subAxis == axis))
+            id = i;
+    }
 
     cJSON *ev = cJSON_CreateObject();
     cJSON_AddNumberToObject(ev, "node", node);
-    cJSON_AddNumberToObject(ev, "axis", axis);
+    cJSON_AddNumberToObject(ev, "axis", id < 0 ? axis : id);
     cJSON_AddStringToObject(ev, "fault", axisFaultNameFromEmcy(errorCode));
     cJSON_AddNumberToObject(ev, "posErrSteps", posErr);
     SerialProcess::event("axis", ev);

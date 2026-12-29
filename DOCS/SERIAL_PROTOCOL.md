@@ -213,7 +213,7 @@ Two scans run on the board itself, with the camera on its trigger pin. Both are 
 | `gpio` | `node`, `estop`, `trip`, … | an input of the GPIO node changed |
 | `cam` | `frame` | a stage scan triggered the camera, or the host should now |
 | `sweep` | `n`, `x` | a strobe sweep: numbers of its pictures and the position of each |
-| `axis` | `node`, `axis`, `fault`, `posErrSteps`, … | a fault of an axis with an encoder |
+| `axis` | `axis`, `fault`, `posErrSteps`, … | a fault of an axis with an encoder; over CAN also the `node` |
 | `encoder`, `calibration`, `encoder_table` | | the closed loop, when asked for |
 | `laser`, `led` | `LASERid`, `LASERval`; `state` | the gamepad switched a light |
 | `message` | `key`, `data` | a button of the gamepad: 1 triangle, 2 cross, 3 circle, 4 square |

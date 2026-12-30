@@ -59,7 +59,7 @@
 <path d="M741 568H325" stroke="#a85400" stroke-width="2.2" fill="none" marker-end="url(#ma85400)"/>
 <text x="533.0" y="561" font-size="12" fill="#a85400" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"event":"position","steppers":[{…"moving":1}]}</text>
 <text x="116" y="556" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">On the way the board tells the</text>
-<text x="116" y="572" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">position 20 times a second</text>
+<text x="116" y="572" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">position 5 times a second</text>
 <path d="M949 604H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
 <text x="852.0" y="597" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">arrived, id of the command</text>
 <path d="M741 622H325" stroke="#1c7c3c" stroke-width="2.2" fill="none" marker-end="url(#m1c7c3c)"/>

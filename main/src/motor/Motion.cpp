@@ -29,7 +29,7 @@ namespace Motion
     static_assert(MOTOR_AXIS_COUNT <= MotionRequests::AXES, "MotionRequests needs a place for every axis");
     static constexpr uint32_t FRESH_MS = 2000; // a board reports at least once a second
     static constexpr uint32_t FIRST_MS = 600;  // wait for the first report after a start
-    static constexpr uint32_t TELL_MS = 50;    // between two events with the positions of axes that move
+    static constexpr uint32_t TELL_MS = 200;   // between two events with the positions of axes that move
     static constexpr uint32_t STOP_MS = 500;   // until a Stop is confirmed; homing takes up to 0.3 s to end
 
     struct Lock

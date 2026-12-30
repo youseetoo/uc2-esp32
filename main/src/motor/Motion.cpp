@@ -29,6 +29,7 @@ namespace Motion
     static_assert(MOTOR_AXIS_COUNT <= MotionRequests::AXES, "MotionRequests needs a place for every axis");
     static constexpr uint32_t FRESH_MS = 2000; // a board reports at least once a second
     static constexpr uint32_t FIRST_MS = 600;  // wait for the first report after a start
+    static constexpr uint32_t TELL_MS = 50;    // between two events with the positions of axes that move
     static constexpr uint32_t STOP_MS = 500;   // until a Stop is confirmed; homing takes up to 0.3 s to end
 
     struct Lock
@@ -75,6 +76,16 @@ namespace Motion
         own.atMs = millis();
         own.seen = true;
         return own;
+    }
+
+    // The same, but nothing from a board with another protocol: it says something else with the same bytes.
+    static LastReport understood(const Route &route, int axis)
+    {
+#ifdef CAN_CONTROLLER_CANOPEN
+        if (route.where == Route::REMOTE && CANopenModule::protocolOf(route.nodeId) != UC2_PROTOCOL)
+            return LastReport();
+#endif
+        return lastReport(route, axis);
     }
 
     static bool fresh(const LastReport &last) { return last.seen && millis() - last.atMs <= FRESH_MS; }
@@ -313,38 +324,44 @@ namespace Motion
         }
     }
 
-    // The host cannot know these: an axis came to rest after a command of somebody else,
-    // or its board or this one has started again.
-    static void tellMovedByOthers()
+    // Where the axes are, for the host: every one that moved since it was told last, whoever moves it, on
+    // the way and when it stands. Also the first report after a start.
+    static void tellPositions()
     {
-        static bool known[MOTOR_AXIS_COUNT] = {false};
-        static int32_t told[MOTOR_AXIS_COUNT];
+        static LastReport told[MOTOR_AXIS_COUNT];
+        static uint32_t toldMs = 0;
+        if (millis() - toldMs < TELL_MS)
+            return;
+        toldMs = millis();
+        cJSON *steppers = cJSON_CreateArray();
         for (int axis = 0; axis < MOTOR_AXIS_COUNT; axis++)
         {
             const Route *route = routeOf(axis);
             if (route == nullptr)
                 continue;
-            const LastReport last = lastReport(*route, axis);
-            if (!last.seen || last.report.moving || (known[axis] && last.report.position == told[axis]))
+            const LastReport last = understood(*route, axis);
+            if (!last.seen || (told[axis].seen && last.report.position == told[axis].report.position &&
+                               last.report.moving == told[axis].report.moving))
                 continue;
-            const uint8_t id = last.report.commandId;
-            if (!known[axis] || id == AxisReport::ID_OTHER || id == AxisReport::ID_RESTARTED)
-            {
-                cJSON *fields = cJSON_CreateObject();
-                cJSON_AddNumberToObject(fields, "stepperid", axis);
-                cJSON_AddNumberToObject(fields, "position", last.report.position);
-                SerialProcess::event("position", fields);
-            }
-            known[axis] = true;
-            told[axis] = last.report.position;
+            told[axis] = last;
+            cJSON_AddNumberToObject(addAxis(steppers, axis, cJSON_CreateNumber(last.report.position)),
+                                    "moving", last.report.moving ? 1 : 0);
         }
+        if (cJSON_GetArraySize(steppers) == 0)
+        {
+            cJSON_Delete(steppers);
+            return;
+        }
+        cJSON *fields = cJSON_CreateObject();
+        cJSON_AddItemToObject(fields, "steppers", steppers);
+        SerialProcess::event("position", fields);
     }
 
     void loop()
     {
         readReports();
         sendEnds();
-        tellMovedByOthers();
+        tellPositions();
     }
 
     void replied(int qid)
@@ -572,11 +589,7 @@ namespace Motion
                 Lock table(s_table);
                 open = s_requests.isOpen(axis);
             }
-            LastReport last = lastReport(*route, axis);
-#ifdef CAN_CONTROLLER_CANOPEN
-            if (route->where == Route::REMOTE && CANopenModule::protocolOf(route->nodeId) != UC2_PROTOCOL)
-                last = LastReport(); // it says something else with the same bytes
-#endif
+            const LastReport last = understood(*route, axis);
             cJSON *s = addAxis(steppers, axis, last.seen ? cJSON_CreateNumber(last.report.position) : cJSON_CreateNull());
             cJSON_AddNumberToObject(s, "moving", last.report.moving || open ? 1 : 0);
             cJSON_AddNumberToObject(s, "homed", last.report.homed ? 1 : 0);

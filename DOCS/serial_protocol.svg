@@ -56,12 +56,10 @@
 <text x="215.0" y="497" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">a Move</text>
 <path d="M949 532H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
 <text x="852.0" y="525" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">position, moving</text>
-<path d="M325 544H741" stroke="#14202a" stroke-width="2.2" fill="none" marker-end="url(#m14202a)"/>
-<text x="533.0" y="537" font-size="12" fill="#14202a" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"task":"/motor_get","qid":3}</text>
-<path d="M741 580H325" stroke="#1d5fa8" stroke-width="2.2" fill="none" marker-end="url(#m1d5fa8)"/>
-<text x="533.0" y="573" font-size="12" fill="#1d5fa8" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"qid":3,"ok":1,"steppers":[{…"moving":1}]}</text>
-<text x="116" y="556" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">On the way nothing is sent</text>
-<text x="116" y="572" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">by itself: ask for the position</text>
+<path d="M741 568H325" stroke="#a85400" stroke-width="2.2" fill="none" marker-end="url(#ma85400)"/>
+<text x="533.0" y="561" font-size="12" fill="#a85400" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"event":"position","steppers":[{…"moving":1}]}</text>
+<text x="116" y="556" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">On the way the board tells the</text>
+<text x="116" y="572" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">position 20 times a second</text>
 <path d="M949 604H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
 <text x="852.0" y="597" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">arrived, id of the command</text>
 <path d="M741 622H325" stroke="#1c7c3c" stroke-width="2.2" fill="none" marker-end="url(#m1c7c3c)"/>
@@ -146,7 +144,7 @@
 <path d="M949 1428H755" stroke="#7b8a94" stroke-width="1.6" fill="none" marker-end="url(#m7b8a94)"/>
 <text x="852.0" y="1421" font-size="12.5" fill="#52626d" text-anchor="middle" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">position, id 0</text>
 <path d="M741 1440H325" stroke="#a85400" stroke-width="2.2" fill="none" marker-end="url(#ma85400)"/>
-<text x="533.0" y="1433" font-size="12" fill="#a85400" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"event":"position","stepperid":1,"position":500}</text>
+<text x="533.0" y="1433" font-size="12" fill="#a85400" text-anchor="middle" font-weight="600" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">{"event":"position","steppers":[{…"position":500}]}</text>
 <path d="M311 1452H119" stroke="#14202a" stroke-width="1.5" fill="none" marker-end="url(#m14202a)"/>
 <text x="215.0" y="1445" font-size="12.5" fill="#14202a" text-anchor="middle" font-weight="400" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">callback</text>
 <text x="124" y="1480" font-size="12.5" fill="#52626d" text-anchor="start" font-weight="400" stroke="#fff" stroke-width="5" stroke-linejoin="round" paint-order="stroke" xml:space="preserve">Callbacks run in a thread of their own, so they may ask the board. An event can be left out when the computer</text>

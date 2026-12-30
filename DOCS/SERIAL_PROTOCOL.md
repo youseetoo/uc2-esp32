@@ -146,8 +146,7 @@ once. `moving`: the motor turns or a command is open. `homed`: since the motor b
 2 s. `scan`: a scan runs. On the USB port of a motor board each entry also has the values of its
 encoder.
 
-To follow a move, ask as often as you need it: an axis that moves reports every 10 ms, and the answer
-takes about 15 ms. The board sends no positions of a move by itself.
+To follow a move there is no need to ask: the event `position` comes 20 times a second.
 
 ### Settings, also `/motor_act`
 
@@ -208,7 +207,7 @@ Two scans run on the board itself, with the camera on its trigger pin. Both are 
 | `event` | Fields | When |
 |---|---|---|
 | `start` | | the board has started and takes requests |
-| `position` | `stepperid`, `position` | an axis came to rest that the host did not move: the gamepad did. Also the first report of an axis after its motor board or this board has started |
+| `position` | `steppers`: `stepperid`, `position`, `moving` | the axes that moved since the last one, whoever moves them: 20 times a second on the way, and once when they stand. Also the first report of an axis after its motor board or this board has started |
 | `estop` | `active` | the emergency stop of this board |
 | `gpio` | `node`, `estop`, `trip`, … | an input of the GPIO node changed |
 | `cam` | `frame` | a stage scan triggered the camera, or the host should now |

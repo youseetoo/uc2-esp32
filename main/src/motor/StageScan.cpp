@@ -2,119 +2,133 @@
 #include "StageScanOrder.h"
 #include "Arduino.h"
 #include "FocusMotor.h"
-#include "../../JsonKeys.h"
-#include "../../cJsonTool.h"
+#include "Motion.h"
+#include "cJsonTool.h"
 #include "../canopen/DeviceRouter.h"
+#include "../serial/Reply.h"
 #include "../serial/SerialProcess.h"
+#include <vector>
 
 // -----------------------------------------------------------------------------
-// Everything that touches hardware goes through DeviceRouter, so the same code
-// runs on a standalone board (local steppers / PWM lasers / NeoPixels) and on a
-// CANopen master whose motors, lasers and LEDs live on slave nodes. The camera
-// trigger pin is always local (it is wired to the master / HAT).
+// Everything that touches hardware goes through Motion and DeviceRouter, so the
+// same code runs on a standalone board (local steppers / PWM lasers / NeoPixels)
+// and on a CANopen master whose motors, lasers and LEDs live on slave nodes. The
+// camera trigger pin is always local (it is wired to the master / HAT).
 //
 // Timing model per frame:  move (all changed axes together) -> light on ->
-// tPre -> trigger pulse (tTrig) -> tPost -> light off.
+// tPre -> trigger pulse (tTrig) -> [the host triggers] -> tPost -> light off.
 // -----------------------------------------------------------------------------
 namespace StageScan
 {
-    StageScanningData stageScanningData;
-    volatile bool isRunning = false;
+    static const int kAxes[3] = {Stepper::X, Stepper::Y, Stepper::Z};
+    static const char *const kStart[3] = {"xStart", "yStart", "zStart"};
+    static const char *const kStep[3] = {"xStep", "yStep", "zStep"};
+    static const char *const kCount[3] = {"nX", "nY", "nZ"};
+    static const char *const kCoordinate[3] = {"x", "y", "z"};
 
-    StageScanningData *getStageScanData()
+    struct Place
     {
-        return &stageScanningData;
-    }
+        int32_t at[3] = {0, 0, 0};
+        bool moves[3] = {false, false, false}; // false: this axis stays where it is
+    };
 
-    void setCoordinates(StagePosition *coords, int count)
+    struct Scan
     {
-        clearCoordinates();
-        log_i("Setting %d coordinates for stage scanning", count);
-        if (coords != nullptr && count > 0)
-        {
-            stageScanningData.coordinates = new StagePosition[count];
-            for (int i = 0; i < count; i++)
-                stageScanningData.coordinates[i] = coords[i];
-            stageScanningData.coordinateCount = count;
-            stageScanningData.useCoordinates = true;
-        }
-    }
+        Place start;
+        int32_t step[3] = {0, 0, 0};
+        uint16_t n[3] = {1, 1, 1};
+        bool zicZac = true;
+        bool nonstop = false;
+        std::vector<Place> coordinates; // instead of the grid
+        int speed = 0;
+        int acceleration = 0;
+        int preMs = 0;     // settle after the move / light on
+        int triggerMs = 1; // camera trigger pulse width
+        int postMs = 0;    // exposure after the trigger
+        int lasers[StageScanOrder::kLaserChannels] = {0, 0, 0, 0, 0};
+        int led = 0;
+        bool hostTrigger = false; // tPost begins when the host has triggered the camera
+        uint32_t frames = 0; // triggered so far
+        char message[160] = ""; // why it could not go on
+    };
 
-    void clearCoordinates()
-    {
-        if (stageScanningData.coordinates != nullptr)
-        {
-            delete[] stageScanningData.coordinates;
-            stageScanningData.coordinates = nullptr;
-        }
-        stageScanningData.coordinateCount = 0;
-        stageScanningData.useCoordinates = false;
-    }
+    static const uint32_t kHostMs = 5000;         // so long the light stays on for a host that does not trigger
+    static volatile int32_t s_hostTriggered = -1; // the frame that the host triggered last
+    static volatile bool s_paused = false;        // the scan waits before its next move
 
-    // -------------------------------------------------------------------------
-    // Serial notifications: framed (++/--) through the output queue, so they
-    // never interleave with responses other tasks are writing.
-    // -------------------------------------------------------------------------
-    static void sendJson(cJSON *json)
+    // A Stop ends it early
+    static void pause(int ms)
     {
-        char *s = cJSON_PrintUnformatted(json);
-        if (s)
-        {
-            SerialProcess::safeSendJsonString(s);
-            free(s);
-        }
-        cJSON_Delete(json);
+        const uint32_t t0 = millis();
+        while (!Motion::scanStopped() && (int32_t)(millis() - t0) < ms)
+            vTaskDelay(1);
     }
 
     // -------------------------------------------------------------------------
     // Camera trigger: a clean pulse on CAMERA_TRIGGER_PIN, then the
-    // {"cam":1,"frame":n} notification the host uses for software triggering
-    // and frame counting. (It used to be printed *inside* the pulse, so the
-    // pulse width was whatever the UART took.) Without a trigger pin only the
-    // notification is sent.
+    // event "cam" with its frame number, for frame counting. Without a trigger pin
+    // only the event is sent. With "hostTrigger" the host triggers the camera on that
+    // event, now and then some 100 ms late, so the scan waits for its word.
+    // False: it did not come, s.message says so.
     // -------------------------------------------------------------------------
-    static void fireTrigger(uint32_t frameIndex, int pulseMs)
+    static bool fireTrigger(Scan &s)
     {
         const int pin = pinConfig.CAMERA_TRIGGER_PIN;
         if (pin >= 0)
         {
             const bool inv = pinConfig.CAMERA_TRIGGER_INVERTED;
             digitalWrite(pin, inv ? LOW : HIGH);
-            if (pulseMs <= 1)
+            if (s.triggerMs <= 1)
                 ets_delay_us(1000); // 1 ms floor keeps opto-isolated inputs happy
             else
-                vTaskDelay(pdMS_TO_TICKS(pulseMs));
+                vTaskDelay(pdMS_TO_TICKS(s.triggerMs));
             digitalWrite(pin, inv ? HIGH : LOW);
         }
-        cJSON *j = cJSON_CreateObject();
-        cJSON_AddNumberToObject(j, "cam", 1);
-        cJSON_AddNumberToObject(j, "frame", (double)frameIndex);
-        sendJson(j);
+        const int32_t frame = (int32_t)s.frames++;
+        cJSON *cam = cJSON_CreateObject();
+        cJSON_AddNumberToObject(cam, "frame", frame);
+        SerialProcess::event("cam", cam);
+        if (!s.hostTrigger) return true;
+        const uint32_t t0 = millis();
+        while (s_hostTriggered != frame && !Motion::scanStopped())
+        {
+            if (millis() - t0 > kHostMs)
+            {
+                snprintf(s.message, sizeof(s.message), "the host did not trigger the camera for frame %d", (int)frame);
+                return false;
+            }
+            vTaskDelay(1);
+        }
+        return true;
     }
 
     // -------------------------------------------------------------------------
     // Lights. LaserController::setLaserVal / LedController::execLedCommand only
     // drive LOCAL hardware; on a CAN master the lasers and the LED array are
     // slave nodes, which only DeviceRouter knows how to reach.
+    // False: the light did not switch, s.message says why.
     // -------------------------------------------------------------------------
-    static void setLaser(int channel, int value)
+    static bool switched(Scan &s, cJSON *request, cJSON *reply)
     {
-#ifdef LASER_CONTROLLER
+        const bool good = reply != nullptr && !Reply::refused(reply);
+        if (!good && s.message[0] == '\0')
+            strlcpy(s.message, reply ? cJSON_GetStringValue(cJSON_GetObjectItem(reply, "message")) : "this image cannot switch the light",
+                    sizeof(s.message));
+        cJSON_Delete(request);
+        cJSON_Delete(reply);
+        return good;
+    }
+
+    static bool setLaser(Scan &s, int channel, int value)
+    {
         cJSON *doc = cJSON_CreateObject();
         cJSON_AddNumberToObject(doc, "LASERid", channel);
         cJSON_AddNumberToObject(doc, "LASERval", value);
-        cJSON *resp = DeviceRouter::handleLaserAct(doc);
-        if (resp) cJSON_Delete(resp);
-        cJSON_Delete(doc);
-#else
-        (void)channel; (void)value;
-        log_w("stagescan: laser %d requested but LASER_CONTROLLER is not built", channel);
-#endif
+        return switched(s, doc, DeviceRouter::handleLaserAct(doc));
     }
 
-    static void setLedArray(int intensity)
+    static bool setLedArray(Scan &s, int intensity)
     {
-#ifdef LED_CONTROLLER
         cJSON *doc = cJSON_CreateObject();
         cJSON *led = cJSON_AddObjectToObject(doc, "led");
         if (intensity > 0)
@@ -129,40 +143,55 @@ namespace StageScan
         {
             cJSON_AddStringToObject(led, "action", "off");
         }
-        cJSON *resp = DeviceRouter::handleLedAct(doc);
-        if (resp) cJSON_Delete(resp);
-        cJSON_Delete(doc);
-#else
-        (void)intensity;
-        log_w("stagescan: LED array requested but LED_CONTROLLER is not built");
-#endif
+        return switched(s, doc, DeviceRouter::handleLedAct(doc));
     }
 
-    static void setChannel(const StageScanningData &sd, int channel, bool on)
+    static bool setChannel(Scan &s, int channel, bool on)
     {
-        if (channel == StageScanOrder::kChannelNone) return;
-        if (channel == StageScanOrder::kChannelLed)
-            setLedArray(on ? sd.ledarrayIntensity : 0);
-        else
-            setLaser(channel, on ? sd.lightsourceIntensities[channel] : 0);
+        if (channel == StageScanOrder::kChannelNone) return true;
+        if (channel == StageScanOrder::kChannelLed) return setLedArray(s, on ? s.led : 0);
+        return setLaser(s, channel, on ? s.lasers[channel] : 0);
     }
 
-    static void allLightsOff(const StageScanningData &sd)
+    static bool allLightsOff(Scan &s)
     {
+        bool off = s.led <= 0 || setLedArray(s, 0);
         for (int j = 0; j < StageScanOrder::kLaserChannels; ++j)
-            if (sd.lightsourceIntensities[j] > 0) setLaser(j, 0);
-        if (sd.ledarrayIntensity > 0) setLedArray(0);
+            if (s.lasers[j] > 0) off = setLaser(s, j, 0) && off;
+        return off;
     }
 
     // -------------------------------------------------------------------------
-    // Motion. One motor_act with every changed axis, so X/Y/Z move together
-    // instead of one after the other (the old moveAbs also slept a fixed
-    // 100 ms after every single-axis dispatch: >= 300 ms dead time per point).
+    // Motion: every axis of a place starts together. Axes that stand there
+    // already get no command.
     // -------------------------------------------------------------------------
-    static const Stepper kAxes[3] = {Stepper::X, Stepper::Y, Stepper::Z};
+    static MotionEnd startMove(const Scan &s, const Place &to, int &handle)
+    {
+        Motion::AxisCommand commands[3];
+        int count = 0;
+        for (int a = 0; a < 3; ++a)
+        {
+            if (!to.moves[a] || Motion::standsAt(kAxes[a], to.at[a])) continue;
+            MotorCommand &c = commands[count].motor;
+            commands[count++].axis = kAxes[a];
+            c.kind = MotorCommand::Move;
+            c.target = to.at[a];
+            c.speed = s.speed;
+            c.acceleration = s.acceleration;
+        }
+        return count ? Motion::scanMove(commands, count, handle) : MotionEnd::Reached;
+    }
 
-    // Trapezoidal profile estimate in ms; only used for timeouts and the
-    // nonstop trigger schedule.
+    static MotionEnd moveTo(const Scan &s, const Place &to)
+    {
+        while (s_paused && !Motion::scanStopped())
+            vTaskDelay(1);
+        int handle;
+        const MotionEnd end = startMove(s, to, handle);
+        return end == MotionEnd::Open ? Motion::wait(handle) : end;
+    }
+
+    // Trapezoidal profile estimate in ms, for the nonstop trigger schedule.
     static uint32_t travelTimeMs(int32_t from, int32_t to, int32_t speed, int32_t accel)
     {
         const int32_t distance = (to > from) ? (to - from) : (from - to);
@@ -182,269 +211,136 @@ namespace StageScan
         return (uint32_t)(total * 1000.0f);
     }
 
-    static void dispatchMove(const int32_t *target, const bool *active, int speed, int accel)
-    {
-        cJSON *doc = cJSON_CreateObject();
-        cJSON *motor = cJSON_AddObjectToObject(doc, "motor");
-        cJSON *steppers = cJSON_AddArrayToObject(motor, "steppers");
-        for (int a = 0; a < 3; ++a)
-        {
-            if (!active[a]) continue;
-            MotorData *d = FocusMotor::getData()[kAxes[a]];
-            if (!d) continue;
-            d->stopped = false; // completion = the running -> stopped edge (waitForAxes)
-            d->isStop = 0;
-            cJSON *s = cJSON_CreateObject();
-            cJSON_AddNumberToObject(s, "stepperid", (int)kAxes[a]);
-            cJSON_AddNumberToObject(s, "position", target[a]);
-            cJSON_AddNumberToObject(s, "speed", speed);
-            cJSON_AddNumberToObject(s, "acceleration", accel);
-            cJSON_AddNumberToObject(s, "isabs", 1);
-            cJSON_AddNumberToObject(s, "isforever", 0);
-            cJSON_AddItemToArray(steppers, s);
-        }
-        cJSON *resp = DeviceRouter::handleMotorAct(doc);
-        if (resp) cJSON_Delete(resp);
-        cJSON_Delete(doc);
-    }
-
-    static void stopAxes()
-    {
-        cJSON *doc = cJSON_CreateObject();
-        cJSON *motor = cJSON_AddObjectToObject(doc, "motor");
-        cJSON *steppers = cJSON_AddArrayToObject(motor, "steppers");
-        for (int a = 0; a < 3; ++a)
-        {
-            cJSON *s = cJSON_CreateObject();
-            cJSON_AddNumberToObject(s, "stepperid", (int)kAxes[a]);
-            cJSON_AddNumberToObject(s, "isStop", 1);
-            cJSON_AddItemToArray(steppers, s);
-        }
-        cJSON *resp = DeviceRouter::handleMotorAct(doc);
-        if (resp) cJSON_Delete(resp);
-        cJSON_Delete(doc);
-    }
-
-    // Blocks until every active axis reports stopped AT its target. "Stopped
-    // and at target" is deliberate: a slave's status word carries a 1 Hz
-    // heartbeat toggle, so a stale "not running" frame can reach the master
-    // between our command and the slave's first "running" report; it still
-    // carries the old position, so it cannot satisfy this check. Local axes
-    // refresh currentPosition when they stop (FAccelStep), so no polling of
-    // the driver is needed here.
-    static bool waitForAxes(const int32_t *target, const bool *active, uint32_t timeoutMs)
-    {
-        const uint32_t t0 = millis();
-        for (;;)
-        {
-            bool done = true;
-            for (int a = 0; a < 3 && done; ++a)
-            {
-                if (!active[a]) continue;
-                MotorData *d = FocusMotor::getData()[kAxes[a]];
-                if (d && !(d->stopped && d->currentPosition == target[a])) done = false;
-            }
-            if (done) return true;
-            if (stageScanningData.stopped) return false;
-            if ((uint32_t)(millis() - t0) > timeoutMs)
-            {
-                log_e("stagescan: move timeout after %u ms (target X:%d Y:%d Z:%d)",
-                      (unsigned)timeoutMs, (int)target[0], (int)target[1], (int)target[2]);
-                return false;
-            }
-            vTaskDelay(1);
-        }
-    }
-
-    // Move the requested axes together; axes already at their target are
-    // skipped. Returns false on timeout or abort.
-    static bool moveTo(const int32_t *target, const bool *active, int speed, int accel)
-    {
-        bool need[3] = {false, false, false};
-        bool any = false;
-        uint32_t est = 0;
-        for (int a = 0; a < 3; ++a)
-        {
-            if (!active[a]) continue;
-            MotorData *d = FocusMotor::getData()[kAxes[a]];
-            if (!d || d->currentPosition == target[a]) continue;
-            need[a] = true;
-            any = true;
-            const uint32_t t = travelTimeMs(d->currentPosition, target[a], speed, accel);
-            if (t > est) est = t;
-        }
-        if (!any) return true;
-        dispatchMove(target, need, speed, accel);
-        return waitForAxes(target, need, est * 2 + 1000);
-    }
-
     // -------------------------------------------------------------------------
     // One frame: light on -> tPre -> trigger -> tPost -> light off
+    // False: a light did not switch or the host did not trigger, s.message says which.
     // -------------------------------------------------------------------------
-    static void exposeFrame(const StageScanningData &sd, int channel, uint32_t frame)
+    static bool exposeFrame(Scan &s, int channel)
     {
-        setChannel(sd, channel, true);
-        if (sd.delayTimePreTrigger > 0) vTaskDelay(pdMS_TO_TICKS(sd.delayTimePreTrigger));
-        fireTrigger(frame, sd.delayTimeTrigger);
-        if (sd.delayTimePostTrigger > 0) vTaskDelay(pdMS_TO_TICKS(sd.delayTimePostTrigger));
-        setChannel(sd, channel, false);
+        bool good = setChannel(s, channel, true);
+        if (good) pause(s.preMs);
+        if (good && !Motion::scanStopped()) good = fireTrigger(s);
+        if (good) pause(s.postMs);
+        return setChannel(s, channel, false) && good;
     }
 
-    struct ScanStats
+    // The trigger of a sweep, dueMs after its start at t0
+    static void triggerAt(Scan &s, uint32_t t0, uint32_t dueMs)
     {
-        uint32_t frames = 0;
-        uint32_t moveTimeouts = 0;
-        bool aborted = false;
-    };
+        pause((int)dueMs - (int)(millis() - t0));
+        pause(s.preMs);
+        if (!Motion::scanStopped()) fireTrigger(s);
+        pause(s.postMs);
+    }
 
     // -------------------------------------------------------------------------
     // Grid, stop-and-go: the frame order is StageScanOrder::forEachFrame.
     // -------------------------------------------------------------------------
-    static void gridStopAndGo(StageScanningData &sd, int32_t x0, int32_t y0, int32_t z0, ScanStats &st)
+    static MotionEnd gridStopAndGo(Scan &s)
     {
-        int lastCol = -1, lastRow = -1, lastZ = -1;
+        MotionEnd end = MotionEnd::Reached;
+        int last[3] = {-1, -1, -1};
         StageScanOrder::forEachFrame(
-            sd.nX, sd.nY, sd.nZ, sd.zicZac, sd.lightsourceIntensities, sd.ledarrayIntensity,
+            s.n[0], s.n[1], s.n[2], s.zicZac, s.lasers, s.led,
             [&](uint16_t col, uint16_t row, uint16_t iz, int channel) -> bool
             {
-                if (sd.stopped) { st.aborted = true; return false; }
-                if ((int)col != lastCol || (int)row != lastRow || (int)iz != lastZ)
+                const int index[3] = {col, row, iz};
+                Place to = s.start;
+                for (int a = 0; a < 3; ++a)
                 {
-                    const int32_t target[3] = {x0 + (int32_t)col * sd.xStep,
-                                               y0 + (int32_t)row * sd.yStep,
-                                               z0 + (int32_t)iz * sd.zStep};
-                    const bool active[3] = {(int)col != lastCol, (int)row != lastRow, (int)iz != lastZ};
-                    if (!moveTo(target, active, sd.speed, sd.acceleration))
-                    {
-                        if (sd.stopped) { st.aborted = true; return false; }
-                        ++st.moveTimeouts; // keep going: the frame is taken where the stage got to
-                    }
-                    lastCol = col; lastRow = row; lastZ = iz;
+                    to.at[a] += index[a] * s.step[a];
+                    to.moves[a] = to.moves[a] && index[a] != last[a];
+                    last[a] = index[a];
                 }
-                exposeFrame(sd, channel, st.frames++);
-                return true;
+                end = moveTo(s, to);
+                if (end != MotionEnd::Reached || Motion::scanStopped()) return false;
+                if (!exposeFrame(s, channel)) end = MotionEnd::Error;
+                return end == MotionEnd::Reached;
             });
+        return end;
     }
 
     // -------------------------------------------------------------------------
     // Grid, nonstop: each row is swept continuously and the trigger fires when
-    // the motion profile says a column is passed. No light switching (as
-    // before) and no Z stack; nZ is ignored here.
+    // the motion profile says a column is passed. No light switching and no Z
+    // stack; nZ is ignored here.
     // -------------------------------------------------------------------------
-    static void gridNonstop(StageScanningData &sd, int32_t x0, int32_t y0, int32_t z0, ScanStats &st)
+    static MotionEnd gridNonstop(Scan &s)
     {
-        for (uint16_t iy = 0; iy < sd.nY; ++iy)
+        const int32_t x0 = s.start.at[0];
+        for (uint16_t iy = 0; iy < s.n[1]; ++iy)
         {
-            if (sd.stopped) { st.aborted = true; return; }
-            const int32_t xFirst = x0 + (int32_t)StageScanOrder::columnFor(0, iy, sd.nX, sd.zicZac) * sd.xStep;
-            const int32_t xLast  = x0 + (int32_t)StageScanOrder::columnFor(sd.nX - 1, iy, sd.nX, sd.zicZac) * sd.xStep;
-            const int32_t rowStart[3] = {xFirst, y0 + (int32_t)iy * sd.yStep, z0};
-            const bool all[3] = {true, true, true};
-            if (!moveTo(rowStart, all, sd.speed, sd.acceleration))
-            {
-                if (sd.stopped) { st.aborted = true; return; }
-                ++st.moveTimeouts;
-            }
+            const int32_t first = x0 + (int32_t)StageScanOrder::columnFor(0, iy, s.n[0], s.zicZac) * s.step[0];
+            const int32_t last = x0 + (int32_t)StageScanOrder::columnFor(s.n[0] - 1, iy, s.n[0], s.zicZac) * s.step[0];
+            Place row = s.start;
+            row.at[0] = first;
+            row.at[1] += (int32_t)iy * s.step[1];
+            MotionEnd end = moveTo(s, row);
+            if (end != MotionEnd::Reached) return end;
 
-            const int32_t sweep[3] = {xLast, 0, 0};
-            const bool onlyX[3] = {sd.nX > 1, false, false};
-            const uint32_t tLine = millis();
-            if (onlyX[0]) dispatchMove(sweep, onlyX, sd.speed, sd.acceleration);
-            log_i("stagescan nonstop row %u: X %d -> %d", (unsigned)iy, (int)xFirst, (int)xLast);
-
-            for (uint16_t ix = 0; ix < sd.nX; ++ix)
+            int handle;
+            row.at[0] = last;
+            end = startMove(s, row, handle);
+            const uint32_t t0 = millis();
+            for (uint16_t ix = 0; ix < s.n[0] && (end == MotionEnd::Open || end == MotionEnd::Reached); ++ix)
             {
-                if (sd.stopped) { stopAxes(); st.aborted = true; return; }
-                const int32_t xTarget = x0 + (int32_t)StageScanOrder::columnFor(ix, iy, sd.nX, sd.zicZac) * sd.xStep;
-                const uint32_t due = travelTimeMs(xFirst, xTarget, sd.speed, sd.acceleration);
-                const uint32_t elapsed = millis() - tLine;
-                if (due > elapsed) vTaskDelay(pdMS_TO_TICKS(due - elapsed));
-                if (sd.delayTimePreTrigger > 0) vTaskDelay(pdMS_TO_TICKS(sd.delayTimePreTrigger));
-                fireTrigger(st.frames++, sd.delayTimeTrigger);
-                if (sd.delayTimePostTrigger > 0) vTaskDelay(pdMS_TO_TICKS(sd.delayTimePostTrigger));
+                if (Motion::scanStopped()) return MotionEnd::Stopped;
+                const int32_t x = x0 + (int32_t)StageScanOrder::columnFor(ix, iy, s.n[0], s.zicZac) * s.step[0];
+                triggerAt(s, t0, travelTimeMs(first, x, s.speed, s.acceleration));
             }
-            if (onlyX[0] && !waitForAxes(sweep, onlyX, travelTimeMs(xFirst, xLast, sd.speed, sd.acceleration) * 2 + 1000))
-            {
-                if (sd.stopped) { st.aborted = true; return; }
-                ++st.moveTimeouts;
-            }
+            if (end == MotionEnd::Open) end = Motion::wait(handle);
+            if (end != MotionEnd::Reached) return end;
         }
+        return MotionEnd::Reached;
     }
 
     // -------------------------------------------------------------------------
     // Coordinate list, stop-and-go: move, then one frame per light channel.
     // -------------------------------------------------------------------------
-    static void coordinatesStopAndGo(StageScanningData &sd, ScanStats &st)
+    static MotionEnd coordinatesStopAndGo(Scan &s)
     {
         int seq[StageScanOrder::kLaserChannels + 1];
-        const int nCh = StageScanOrder::channelSequence(sd.lightsourceIntensities, sd.ledarrayIntensity, seq);
-        for (int i = 0; i < sd.coordinateCount; ++i)
+        const int nCh = StageScanOrder::channelSequence(s.lasers, s.led, seq);
+        for (const Place &place : s.coordinates)
         {
-            if (sd.stopped) { st.aborted = true; return; }
-            const StagePosition &p = sd.coordinates[i];
-            const bool hasZ = (p.z != kKeepAxis);
-            const int32_t target[3] = {p.x, p.y, hasZ ? p.z : 0};
-            const bool active[3] = {true, true, hasZ};
-            if (!moveTo(target, active, sd.speed, sd.acceleration))
-            {
-                if (sd.stopped) { st.aborted = true; return; }
-                ++st.moveTimeouts;
-            }
+            const MotionEnd end = moveTo(s, place);
+            if (end != MotionEnd::Reached) return end;
             for (int c = 0; c < nCh; ++c)
             {
-                if (sd.stopped) { st.aborted = true; return; }
-                exposeFrame(sd, seq[c], st.frames++);
+                if (Motion::scanStopped()) return MotionEnd::Stopped;
+                if (!exposeFrame(s, seq[c])) return MotionEnd::Error;
             }
         }
+        return MotionEnd::Reached;
     }
 
     // -------------------------------------------------------------------------
     // Coordinate list, nonstop: head for the last coordinate and trigger when
-    // the motion profile says each intermediate one is passed (as before).
+    // the motion profile says each intermediate one is passed.
     // -------------------------------------------------------------------------
-    static void coordinatesNonstop(StageScanningData &sd, ScanStats &st)
+    static MotionEnd coordinatesNonstop(Scan &s)
     {
-        MotorData *dx = FocusMotor::getData()[Stepper::X];
-        MotorData *dy = FocusMotor::getData()[Stepper::Y];
-        const int32_t sx = dx ? dx->currentPosition : 0;
-        const int32_t sy = dy ? dy->currentPosition : 0;
-        const StagePosition &last = sd.coordinates[sd.coordinateCount - 1];
-        const int32_t target[3] = {last.x, last.y, 0};
-        const bool xy[3] = {true, true, false};
+        int32_t from[2] = {0, 0};
+        for (int a = 0; a < 2; ++a) Motion::position(kAxes[a], from[a]);
+        Place last = s.coordinates.back();
+        last.moves[2] = false;
+        int handle;
+        const MotionEnd end = startMove(s, last, handle);
         const uint32_t t0 = millis();
-        dispatchMove(target, xy, sd.speed, sd.acceleration);
-        for (int i = 0; i < sd.coordinateCount; ++i)
+        if (end != MotionEnd::Open && end != MotionEnd::Reached) return end;
+        for (const Place &place : s.coordinates)
         {
-            if (sd.stopped) { stopAxes(); st.aborted = true; return; }
-            const uint32_t tx = travelTimeMs(sx, sd.coordinates[i].x, sd.speed, sd.acceleration);
-            const uint32_t ty = travelTimeMs(sy, sd.coordinates[i].y, sd.speed, sd.acceleration);
-            const uint32_t due = tx > ty ? tx : ty;
-            const uint32_t elapsed = millis() - t0;
-            if (due > elapsed) vTaskDelay(pdMS_TO_TICKS(due - elapsed));
-            if (sd.delayTimePreTrigger > 0) vTaskDelay(pdMS_TO_TICKS(sd.delayTimePreTrigger));
-            fireTrigger(st.frames++, sd.delayTimeTrigger);
-            if (sd.delayTimePostTrigger > 0) vTaskDelay(pdMS_TO_TICKS(sd.delayTimePostTrigger));
+            if (Motion::scanStopped()) return MotionEnd::Stopped;
+            const uint32_t tx = travelTimeMs(from[0], place.at[0], s.speed, s.acceleration);
+            const uint32_t ty = travelTimeMs(from[1], place.at[1], s.speed, s.acceleration);
+            triggerAt(s, t0, tx > ty ? tx : ty);
         }
-        const uint32_t tx = travelTimeMs(sx, last.x, sd.speed, sd.acceleration);
-        const uint32_t ty = travelTimeMs(sy, last.y, sd.speed, sd.acceleration);
-        if (!waitForAxes(target, xy, (tx > ty ? tx : ty) * 2 + 1000) && !sd.stopped) ++st.moveTimeouts;
+        return end == MotionEnd::Open ? Motion::wait(handle) : end;
     }
 
-    // -------------------------------------------------------------------------
-    // Entry point (runs in its own task, see MotorJsonParser::parseStageScan)
-    // -------------------------------------------------------------------------
-    void stageScan(bool isThread)
+    static void scanTask(void *arg)
     {
-        if (isRunning)
-        {
-            log_w("stagescan already running");
-            if (isThread) vTaskDelete(NULL);
-            return;
-        }
-        isRunning = true;
-        StageScanningData &sd = stageScanningData;
-        ScanStats st;
-
+        Scan *s = (Scan *)arg;
         FocusMotor::setEnable(true);
         if (pinConfig.CAMERA_TRIGGER_PIN >= 0)
         {
@@ -453,59 +349,108 @@ namespace StageScan
         }
         else
         {
-            log_w("stagescan: no CAMERA_TRIGGER_PIN, only {\"cam\":1} notifications will be sent");
+            log_w("stagescan: no CAMERA_TRIGGER_PIN, only events \"cam\" will be sent");
         }
-        allLightsOff(sd);
+        const bool lights = allLightsOff(*s); // finds one that does not answer before anything moves
+        log_i("stagescan: %u coordinates or grid %ux%ux%u from X:%d Y:%d Z:%d step X:%d Y:%d Z:%d nonstop=%d",
+              (unsigned)s->coordinates.size(), (unsigned)s->n[0], (unsigned)s->n[1], (unsigned)s->n[2],
+              (int)s->start.at[0], (int)s->start.at[1], (int)s->start.at[2],
+              (int)s->step[0], (int)s->step[1], (int)s->step[2], (int)s->nonstop);
 
-        if (sd.useCoordinates && sd.coordinates != nullptr && sd.coordinateCount > 0)
-        {
-            log_i("stagescan: %d coordinates, nonstop=%d", sd.coordinateCount, (int)sd.nonstop);
-            if (sd.nonstop) coordinatesNonstop(sd, st);
-            else coordinatesStopAndGo(sd, st);
-        }
-        else
-        {
-            // A start of 0 means "from where the stage is" (what ImSwitch sends).
-            MotorData *dx = FocusMotor::getData()[Stepper::X];
-            MotorData *dy = FocusMotor::getData()[Stepper::Y];
-            MotorData *dz = FocusMotor::getData()[Stepper::Z];
-            const int32_t x0 = sd.xStart != 0 ? sd.xStart : (dx ? dx->currentPosition : 0);
-            const int32_t y0 = sd.yStart != 0 ? sd.yStart : (dy ? dy->currentPosition : 0);
-            const int32_t z0 = sd.zStart != 0 ? sd.zStart : (dz ? dz->currentPosition : 0);
-            log_i("stagescan: grid %ux%ux%u from X:%d Y:%d Z:%d step X:%d Y:%d Z:%d nonstop=%d, %u frames",
-                  (unsigned)sd.nX, (unsigned)sd.nY, (unsigned)sd.nZ, (int)x0, (int)y0, (int)z0,
-                  (int)sd.xStep, (int)sd.yStep, (int)sd.zStep, (int)sd.nonstop,
-                  (unsigned)StageScanOrder::frameCount(sd.nX, sd.nY, sd.nZ, sd.lightsourceIntensities, sd.ledarrayIntensity));
-            if (sd.nonstop) gridNonstop(sd, x0, y0, z0, st);
-            else gridStopAndGo(sd, x0, y0, z0, st);
-        }
+        const bool grid = s->coordinates.empty();
+        const MotionEnd end = !lights ? MotionEnd::Error
+                              : grid ? (s->nonstop ? gridNonstop(*s) : gridStopAndGo(*s))
+                                     : (s->nonstop ? coordinatesNonstop(*s) : coordinatesStopAndGo(*s));
+        allLightsOff(*s); // also covers a stop during an exposure
 
-        allLightsOff(sd); // also covers an abort mid-exposure
-
-        // Completion: {"stagescan":true,"frames":N,"moveTimeouts":k,"aborted":0|1,"qid":q,"success":0|1}
-        // The host matches on "stagescan" + "success"; the counters let it
-        // tell "all frames fired" from "stopped early" without guessing.
-        cJSON *json = cJSON_CreateObject();
-        cJsonTool::setJsonBool(json, "stagescan", 1);
-        cJsonTool::setJsonInt(json, "frames", (int)st.frames);
-        cJsonTool::setJsonInt(json, "moveTimeouts", (int)st.moveTimeouts);
-        cJsonTool::setJsonInt(json, "aborted", st.aborted ? 1 : 0);
-        cJsonTool::setJsonInt(json, keyQueueID, sd.qid);
-        cJsonTool::setJsonInt(json, "success", (st.aborted || st.moveTimeouts) ? 0 : 1);
-        sendJson(json);
-
-        isRunning = false;
-        if (isThread)
-            vTaskDelete(NULL);
+        cJSON *fields = cJSON_CreateObject();
+        cJSON_AddNumberToObject(fields, "frames", s->frames);
+        if (s->message[0]) cJSON_AddStringToObject(fields, "message", s->message);
+        delete s;
+        Motion::scanEnd(Motion::scanStopped() ? MotionEnd::Stopped : end, fields);
+        vTaskDelete(NULL);
     }
 
-    void stageScanThread(void *arg)
-    // Grid:        {"task":"/motor_act","stagescan":{"xStart":0,"yStart":0,"zStart":0,"xStep":500,"yStep":500,"zStep":0,
-    //               "nX":2,"nY":2,"nZ":1,"tPre":50,"tPost":50,"tTrig":1,"illumination":[0,100,0,0,0],"led":0}}
-    // Coordinates: {"task":"/motor_act","stagescan":{"coordinates":[{"x":100,"y":200},{"x":300,"y":400,"z":10}],"tPre":50,"tPost":50}}
+    // Returns the refusal, or nullptr
+    static cJSON *read(cJSON *o, Scan &s, uint16_t &axes)
     {
-        (void)arg;
-        stageScan(true);
+        cJSON *item = nullptr;
+        cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(o, "coordinates"))
+        {
+            Place place;
+            for (int a = 0; a < 3; ++a)
+            {
+                place.moves[a] = cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(item, kCoordinate[a]));
+                place.at[a] = cJsonTool::getJsonInt(item, kCoordinate[a]);
+                axes |= place.moves[a] ? 1 << kAxes[a] : 0;
+            }
+            if (!place.moves[0] || !place.moves[1])
+                return Reply::refuse(Reply::BAD_REQUEST, "a coordinate needs an \"x\" and a \"y\"");
+            s.coordinates.push_back(place);
+        }
+        for (int a = 0; a < 3 && s.coordinates.empty(); ++a)
+        {
+            s.start.at[a] = cJsonTool::getJsonInt(o, kStart[a]);
+            s.step[a] = cJsonTool::getJsonInt(o, kStep[a]);
+            s.n[a] = (uint16_t)constrain(cJsonTool::getJsonInt(o, kCount[a], 1), 1, 65535);
+            s.start.moves[a] = s.n[a] > 1 || cJSON_HasObjectItem(o, kStart[a]);
+            axes |= s.start.moves[a] ? 1 << kAxes[a] : 0;
+        }
+        for (int i = 0; i < StageScanOrder::kLaserChannels; ++i)
+        {
+            cJSON *value = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(o, "illumination"), i);
+            s.lasers[i] = cJSON_IsNumber(value) ? value->valueint : 0;
+        }
+        s.led = cJsonTool::getJsonInt(o, "led");
+        s.zicZac = cJsonTool::getJsonBool(o, "zicZac", true);
+        s.nonstop = cJsonTool::getJsonBool(o, "nonstop");
+        s.hostTrigger = cJsonTool::getJsonBool(o, "hostTrigger");
+        s.preMs = cJsonTool::getJsonInt(o, "tPre");
+        s.triggerMs = cJsonTool::getJsonInt(o, "tTrig", 1);
+        s.postMs = cJsonTool::getJsonInt(o, "tPost");
+        s.speed = cJsonTool::getJsonInt(o, "speed", 20000);
+        s.acceleration = cJsonTool::getJsonInt(o, "acceleration", 1000000);
+        if (s.speed <= 0 || s.acceleration <= 0)
+            return Reply::refuse(Reply::BAD_REQUEST, "\"speed\" and \"acceleration\" of a scan are above 0");
+        if (s.nonstop && s.hostTrigger)
+            return Reply::refuse(Reply::BAD_REQUEST, "\"nonstop\" cannot wait for \"hostTrigger\"");
+        return nullptr;
     }
 
-} // namespace StageScan
+    cJSON *act(cJSON *settings, int qid)
+    {
+        if (cJsonTool::getJsonBool(settings, "stopped"))
+            return Motion::scanStop();
+        if (cJSON_HasObjectItem(settings, "paused"))
+        {
+            s_paused = cJsonTool::getJsonBool(settings, "paused");
+            return Reply::ok();
+        }
+        if (cJSON_HasObjectItem(settings, "triggered"))
+        {
+            s_hostTriggered = cJsonTool::getJsonInt(settings, "triggered");
+            return Reply::ok();
+        }
+        Scan *s = new Scan();
+        uint16_t axes = 0;
+        cJSON *refusal = read(settings, *s, axes);
+        if (refusal == nullptr)
+            refusal = Motion::scanStart(qid, axes);
+        if (refusal == nullptr)
+        {
+            s_hostTriggered = -1;
+            s_paused = false;
+            for (int a = 0; a < 3; ++a)
+                if (!cJSON_HasObjectItem(settings, kStart[a]))
+                    Motion::position(kAxes[a], s->start.at[a]);
+            // Priority 1 (not 0): the scan must not share the idle priority with
+            // everything else that yields, or its ms delays stretch unpredictably.
+            if (xTaskCreate(scanTask, "stageScan", pinConfig.STAGESCAN_TASK_STACKSIZE, s, 1, NULL) == pdPASS)
+                return Reply::ok();
+            Motion::scanCancel();
+            refusal = Reply::refuse(Reply::BUSY, "no memory for the scan");
+        }
+        delete s;
+        return refusal;
+    }
+}

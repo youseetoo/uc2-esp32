@@ -158,6 +158,16 @@ RuntimeConfig runtimeConfig;
 
 // ── Implementation ──────────────────────────────────────────────────────────
 
+uint8_t NVSConfig::defaultNodeId()
+{
+#ifdef UC2_FW_NODE_ID
+    return UC2_FW_NODE_ID; // per-axis motor image (tools/fw_version.py)
+#else
+    uint8_t id = (uint8_t)(pinConfig.CAN_ID_CURRENT & 0x7F);
+    return id ? id : 10; // safe fallback
+#endif
+}
+
 void NVSConfig::loadConfig()
 {
     Preferences prefs;
@@ -187,18 +197,12 @@ void NVSConfig::loadConfig()
     runtimeConfig.fan        = prefs.getBool("fan",        DEFAULT_FAN);
 
     runtimeConfig.canRole      = (NodeRole)prefs.getUChar("canRole",   DEFAULT_CAN_ROLE);
-    // Default canNodeId comes from the board's PinConfig (CAN_ID_CURRENT).
+    // Default canNodeId comes from the image (defaultNodeId()).
     // On first boot the NVS key is absent → we use the hardware-defined default
     // (e.g. CAN_ID_LASER_0 for laser slave, CAN_ID_MOT_X for motor slave).
     // On subsequent boots the stored value is used (may have been changed by
     // LSS conflict resolution or via configuration command).
-    {
-        uint8_t pinCfgNodeId = (uint8_t)(pinConfig.CAN_ID_CURRENT & 0x7F);
-        if (pinCfgNodeId < 1 || pinCfgNodeId > 127) {
-            pinCfgNodeId = 10; // safe fallback
-        }
-        runtimeConfig.canNodeId = prefs.getUChar("canNodeId", pinCfgNodeId);
-    }
+    runtimeConfig.canNodeId = prefs.getUChar("canNodeId", defaultNodeId());
     runtimeConfig.canMotorAxis = prefs.getUChar("canMotAxis", 1);
 
     prefs.end();

@@ -280,32 +280,20 @@ void hid_demo_task(void *pvParameters)
         log_i("Found %d devices in scan", results_len);
 
         while (r) {
-            printf("  %s: " ESP_BD_ADDR_STR ", ", (r->transport == ESP_HID_TRANSPORT_BLE) ? "BLE" : "BT ", ESP_BD_ADDR_HEX(r->bda));
-            printf("RSSI: %d, ", r->rssi);
-            printf("USAGE: %s, ", esp_hid_usage_str(r->usage));
+            log_i("  %s: " ESP_BD_ADDR_STR ", RSSI: %d, USAGE: %s, NAME: %s",
+                  (r->transport == ESP_HID_TRANSPORT_BLE) ? "BLE" : "BT", ESP_BD_ADDR_HEX(r->bda),
+                  r->rssi, esp_hid_usage_str(r->usage), r->name ? r->name : "");
 
             #if CONFIG_BT_BLE_ENABLED
-                if (r->transport == ESP_HID_TRANSPORT_BLE) {
+                if (r->transport == ESP_HID_TRANSPORT_BLE)
                     cr = r;
-                    printf("APPEARANCE: 0x%04x, ", r->ble.appearance);
-                    printf("ADDR_TYPE: '%s', ", ble_addr_type_str(r->ble.addr_type));
-                }
             #endif
 
             #if CONFIG_BT_HID_HOST_ENABLED
-                if (r->transport == ESP_HID_TRANSPORT_BT) {
+                if (r->transport == ESP_HID_TRANSPORT_BT)
                     cr = r;
-                    printf("COD: %s[", esp_hid_cod_major_str(r->bt.cod.major));
-                    esp_hid_cod_minor_print(r->bt.cod.minor, stdout);
-                    printf("] srv 0x%03x, ", r->bt.cod.service);
-                    print_uuid(&r->bt.uuid);
-                    printf(", ");
-                }
             #endif
 
-            printf("NAME: %s ", r->name ? r->name : "");
-            printf("\n");
-            
             // Check if this is a PS4 controller
             if (r->name && (strstr(r->name, "Wireless Controller") || strstr(r->name, "DUALSHOCK"))) {
                 log_i("Found potential PS4 controller: %s", r->name);

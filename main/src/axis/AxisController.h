@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include "AxisTypes.h"
 #include "AxisCalibration.h"
+#include "../motor/MotionReport.h"
 
 // ============================================================================
 // AxisController — the IAxis-style facade the rest of the firmware talks to
@@ -13,11 +14,7 @@
 // positionErrorSteps == 0, mode == OPEN_LOOP) so callers never branch on
 // encoder presence.
 //
-// Scope note (WP1–WP3): moveTo() currently always runs OPEN_LOOP through
-// FocusMotor; MONITOR only observes (updates positionErrorSteps + would notify
-// once WP5 lands). CORRECT/SERVO behaviour is added in WP6/WP7 — setMode()
-// accepts them but they do not yet alter motion. FastAccelStepper and its
-// RMT/PCNT backend are never touched here.
+// FastAccelStepper and its RMT/PCNT backend are never touched here.
 // ============================================================================
 
 namespace AxisController
@@ -26,13 +23,14 @@ namespace AxisController
     void setup();
     void loop();
 
-    // ---- unified motion interface (ImSwitch-visible; unchanged semantics) ---
-    // Runs in the axis's configured mode (OPEN_LOOP/MONITOR/CORRECT/SERVO).
-    void moveTo(int axis, int32_t targetSteps, int32_t speed, bool isAbsolute);
-    // Same, but forcing a mode for THIS move only (the axis's configured mode is
-    // untouched). Used by the per-move {"closedloop":0|1} JSON flag.
-    void moveToWithMode(int axis, int32_t targetSteps, int32_t speed, bool isAbsolute,
-                        uint8_t modeOverride);
+    // ---- motion, for FocusMotor::command() ---------------------------------
+    // Starts a move in the axis's configured mode (OPEN_LOOP/MONITOR/CORRECT/SERVO),
+    // or in modeOverride when that is not 0xFF, for this move only ("closedloop").
+    // Returns Open, or why the move did not start.
+    MotionEnd moveToWithMode(int axis, int32_t targetSteps, int32_t speed, uint8_t modeOverride);
+    // How that move ended, now that the motor is at rest (Open: it is still being
+    // corrected). False when it ran open loop.
+    bool moveEnd(int axis, MotionEnd &end);
     void stop(int axis);
 
     // ---- additive, optional ------------------------------------------------

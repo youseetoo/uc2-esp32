@@ -7,8 +7,8 @@
 // Fault sites (the watchdog, verify/correct, calibration) call report() — a
 // fire-and-forget enqueue that never blocks on CAN TX. loop() drains the queue:
 //   - on a CAN slave  -> emit a CANopen EMCY (0x80+node) via CANopenModule
-//   - standalone/serial -> emit the {"axisEvent":{...}} JSON directly
-// The master turns inbound EMCY into the same JSON (see CANopenModule).
+//   - standalone/serial -> send the event "axis" to the host
+// The master turns inbound EMCY into the same event (see CANopenModule).
 //
 // All values are in STEPS.
 // ============================================================================

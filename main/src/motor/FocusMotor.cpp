@@ -3,11 +3,6 @@
 #include "FocusMotor.h"
 #include "HardLimitDirection.h"
 #include "Wire.h"
-#include "../../cJsonTool.h"
-#include "../state/State.h"
-#include "../serial/SerialProcess.h"
-#include "../qid/QidRegistry.h"
-#include "esp_debug_helpers.h"
 #ifdef USE_TCA9535
 #include "../i2c/tca_controller.h"
 #endif
@@ -17,11 +12,11 @@
 #ifdef USE_ACCELSTEP
 #include "AccelStep.h"
 #endif
-#ifdef STAGE_SCAN
-#include "StageScan.h"
+#ifdef HOME_MOTOR
+#include "../home/HomeMotor.h"
 #endif
-#ifdef DIAL_CONTROLLER
-#include "../dial/DialController.h"
+#ifdef AXIS_CONTROLLER
+#include "../axis/AxisController.h"
 #endif
 #ifdef I2C_MASTER
 #include "../i2c/i2c_master.h"
@@ -46,12 +41,18 @@ namespace FocusMotor
 
 	MotorData *data[MOTOR_AXIS_COUNT]; // TODO!!!
 
-	Preferences preferences;
-	int logcount;
-	// Grace-period counter: skip this many loop iterations after startStepper()
-	// before the stop-condition is allowed to fire.  Gives the stepper time to
-	// start actually running (especially important for CAN-dispatched moves).
-	int waitForFirstRun[] = {0, 0, 0, 0};
+	static bool isActivated[MOTOR_AXIS_COUNT] = {false}; // has a motor on this board
+
+	// The newest command of each axis: its id in the high byte, how it ended in the
+	// low one. One value, so that the CAN task never reports the id of one command
+	// with the end of another.
+	static volatile uint16_t s_command[MOTOR_AXIS_COUNT];
+	static MotorCommand::Kind s_kind[MOTOR_AXIS_COUNT]; // of that command
+	static int32_t s_target[MOTOR_AXIS_COUNT];			// where it goes, for a move
+	static bool s_closedLoop[MOTOR_AXIS_COUNT] = {false}; // AxisController runs it
+	static bool s_unsaved[MOTOR_AXIS_COUNT] = {false};	// the position is not in the flash yet
+
+	static MotionEnd endOf(uint16_t command) { return (MotionEnd)(command & 0xFF); }
 
 	// Per-axis edge state for the hard-limit endstop. We detect a hit on the
 	// RISING edge of "pressed" and clear the lockout on the FALLING edge, instead
@@ -76,19 +77,16 @@ namespace FocusMotor
 	static bool s_hlStablePressed[MOTOR_AXIS_COUNT] = {false};
 	static uint32_t s_hlRawSinceMs[MOTOR_AXIS_COUNT] = {0};
 	static HardLimitDirection s_hlDirection[MOTOR_AXIS_COUNT]; // which way the axis really moved at contact
+	static bool s_hlHoming[MOTOR_AXIS_COUNT] = {false};			// it was homing at the last sample
 
-	// Why the last move ended. Unlike hardLimitTriggered it stays set when the
-	// switch releases again, until the next move starts.
-	static bool s_stoppedByLimit[MOTOR_AXIS_COUNT] = {false};
+	// The host's requests, the gamepad, the CAN bus, homing and loop() run in different
+	// tasks. s_oneCommand: a command starts after the one before has started. s_motors:
+	// what a Hold holds.
+	static SemaphoreHandle_t s_oneCommand = xSemaphoreCreateMutex();
+	static SemaphoreHandle_t s_motors = xSemaphoreCreateRecursiveMutex();
 
-	xSemaphoreHandle xMutex = NULL;
-	xSemaphoreHandle xSerialMutex = NULL; // Mutex for serial JSON output
-
-	// Guard: set to false during setup() to prevent NVS writes while RMT ISR is active.
-	// Calling Preferences::putInt() with the RMT driver running causes a
-	// "Cache disabled but cached memory region accessed" panic because the RMT ISR
-	// is not placed in IRAM and fires while the SPI flash cache is disabled.
-	bool _setupComplete = false;
+	Hold::Hold() { xSemaphoreTakeRecursive(s_motors, portMAX_DELAY); }
+	Hold::~Hold() { xSemaphoreGiveRecursive(s_motors); }
 
 	MotorData **getData()
 	{
@@ -99,12 +97,6 @@ namespace FocusMotor
 			MotorData *mData[MOTOR_AXIS_COUNT];
 			return mData;
 		}
-	}
-
-	void setData(int axis, MotorData *mData)
-	{
-		memcpy(data[axis], mData, sizeof(MotorData));
-		// getData()[axis] = mData;
 	}
 
 	// Compute the requested motion direction for the current command parameters.
@@ -151,14 +143,10 @@ namespace FocusMotor
 		return requestedDir != md->hardLimitLockoutDir;
 	}
 
-	void startStepper(int axis, int reduced = 0)
+	bool startStepper(int axis)
 	{
-		/*
-		reduced organizes the ammount of data that is being transmitted (E.g. via CAN Bus)
-		reduced: 0 => All data transfered MotorData
-		reduced: 1 => MotorDataReduced is transfered
-		reducsed: 2 => single Value udpates
-	*/
+		Hold hold;
+		updateData(axis); // the direction of an absolute move depends on where the axis is
 
 		// Directional hard-limit lockout. Homing legitimately drives into the endstop,
 		// so it always bypasses the guard.
@@ -168,70 +156,142 @@ namespace FocusMotor
 			log_w("Axis %d: motion in dir %d blocked by hard-limit lockout (lockoutDir=%d)",
 				  axis, (int)requestedDir, (int)getData()[axis]->hardLimitLockoutDir);
 			getData()[axis]->stopped = true;
-			s_stoppedByLimit[axis] = true;
-			sendMotorPos(axis, 0, -3); // error report
-			QidRegistry::reportActionError(getData()[axis]->qid);
-			return;
+			return false;
 		}
-		s_stoppedByLimit[axis] = false;
 		if (requestedDir != 0)
 			getData()[axis]->lastCommandedDir = requestedDir;
 
-		// Use timeout instead of portMAX_DELAY to prevent PS4 controller from blocking indefinitely
-		// when serial commands are being processed. 50ms is enough for most operations while
-		// allowing gamepad to retry quickly if mutex is busy.
-		if (xSemaphoreTake(xMutex, pdMS_TO_TICKS(50)))
-		{
 #if defined(USE_FASTACCEL)
-			waitForFirstRun[axis] = 10;
-			FAccelStep::startFastAccelStepper(axis);
+		FAccelStep::startFastAccelStepper(axis);
 #elif defined(USE_ACCELSTEP)
-			waitForFirstRun[axis] = 10;
-			AccelStep::startAccelStepper(axis);
+		AccelStep::startAccelStepper(axis);
 #endif
-			getData()[axis]->stopped = false;
-			xSemaphoreGive(xMutex);
+		getData()[axis]->stopped = false;
+		s_unsaved[axis] = true;
+		return true;
+	}
+
+	// Ends whatever drives the axis: the motor, a correction or the servo loop.
+	static void halt(int axis)
+	{
+#ifdef AXIS_CONTROLLER
+		AxisController::stop(axis);
+#else
+		stopStepper(axis);
+#endif
+	}
+
+	static MotionEnd start(int axis, const MotorCommand &c)
+	{
+#ifdef AXIS_CONTROLLER
+		if (s_closedLoop[axis])
+			AxisController::stop(axis); // or it would go on correcting the move before
+		s_closedLoop[axis] = c.kind == MotorCommand::Move &&
+							 (c.closedLoop != 0xFF || AxisController::getFeedback(axis).mode != MODE_OPEN_LOOP);
+#endif
+		MotorData *d = getData()[axis];
+		d->speed = c.speed;
+		d->maxspeed = abs(c.speed);
+		if (c.acceleration > 0)
+			d->acceleration = c.acceleration;
+		else if (d->acceleration <= 0)
+			d->acceleration = 40000;
+		d->isforever = c.kind == MotorCommand::Jog;
+		d->isStop = false;
+		d->targetPosition = s_target[axis];
+		d->absolutePosition = true;
+#ifdef AXIS_CONTROLLER
+		if (s_closedLoop[axis])
+		{
+			updateData(axis);
+			if (!directionAllowed(axis, computeRequestedDir(axis))) // the servo does not ask startStepper()
+				return MotionEnd::Limit;
+			return AxisController::moveToWithMode(axis, s_target[axis], c.speed, c.closedLoop);
+		}
+#endif
+		return startStepper(axis) ? MotionEnd::Open : MotionEnd::Limit;
+	}
+
+	// A command from here on: nothing of the one before runs any more but the motor
+	static void run(int axis, const MotorCommand &c)
+	{
+		Hold hold;
+		if (c.kind == MotorCommand::Move)
+		{
+			// A step on top of a move that is under way counts from where that one goes
+			const bool underWay = s_kind[axis] == MotorCommand::Move && endOf(s_command[axis]) == MotionEnd::Open;
+			updateData(axis);
+			const int32_t from = underWay ? s_target[axis] : getData()[axis]->currentPosition;
+			s_target[axis] = c.relative ? from + c.target : c.target;
+		}
+		s_kind[axis] = c.kind;
+		s_command[axis] = (uint16_t)(c.id << 8) | (uint16_t)MotionEnd::Open;
+
+		MotionEnd end = MotionEnd::Open;
+		if (c.kind == MotorCommand::Move || c.kind == MotorCommand::Jog)
+		{
+			end = start(axis, c);
+			if (end != MotionEnd::Open)
+				halt(axis); // or what ran before would go on
 		}
 		else
 		{
-			log_w("startStepper: Could not obtain mutex to start motor on axis %d", axis);
-			// Optionally, set an error state or retry logic here
+			halt(axis);
+			if (c.kind == MotorCommand::Stop)
+				end = MotionEnd::Stopped;
+#ifdef HOME_MOTOR
+			else if (!HomeMotor::startHome(axis, c.home))
+#else
+			else
+#endif
+				end = MotionEnd::Error;
 		}
+		if (end != MotionEnd::Open)
+			close(axis, end);
 	}
 
-	void toggleStepper(Stepper s, bool isStop, int reduced)
+	void command(int axis, const MotorCommand &c)
 	{
-		/*
-		reduced:
-			0 => Full MotorDAta
-			1 => MotorDataReduced
-			2 => Single Value Updates
-		*/
-		if (isStop)
-		{
-			stopStepper(s);
-		}
-		else
-		{
-			startStepper(s, reduced);
-		}
+		if (axis < 0 || axis >= MOTOR_AXIS_COUNT || !isActivated[axis])
+			return;
+		xSemaphoreTake(s_oneCommand, portMAX_DELAY);
+#ifdef HOME_MOTOR
+		HomeMotor::stopHome(axis);
+#endif
+		run(axis, c);
+		xSemaphoreGive(s_oneCommand);
 	}
 
-	void moveMotor(int32_t pos, int32_t speed, int s, bool isRelative)
+	void close(int axis, MotionEnd end)
 	{
-		// move motor
-		// blocking = true => wait until motor is done
-		// blocking = false => fire and forget
-		data[s]->targetPosition = pos;
-		data[s]->isforever = false;
-		data[s]->absolutePosition = !isRelative;
-		data[s]->isStop = false;
-		data[s]->stopped = false;
-		data[s]->speed = speed;
-		data[s]->acceleration = 1000;
-		data[s]->isaccelerated = 1;
-		log_i("Moving motor %i to position %i with speed %i, isRelative: %i", s, pos, speed, isRelative);
-		startStepper(s, 1); // reduced = 1 means that we only send the motor data reduced to the slave, so that it can handle it faster
+		Hold hold;
+		if (endOf(s_command[axis]) != MotionEnd::Open)
+			return;
+		s_command[axis] = (s_command[axis] & 0xFF00) | (uint16_t)end;
+		log_i("Axis %d: %s", axis, motionEndWord(end));
+	}
+
+	AxisReport report(int axis)
+	{
+		AxisReport r;
+		if (axis < 0 || axis >= MOTOR_AXIS_COUNT || getData()[axis] == nullptr)
+			return r; // the CAN bus may ask before setup()
+		uint16_t command;
+		do // until nothing changed in between
+		{
+			command = s_command[axis];
+			updateData(axis);
+			r.position = getData()[axis]->currentPosition;
+			r.moving = isRunning(axis);
+		} while (command != s_command[axis]);
+		r.commandId = command >> 8;
+		r.moving = r.moving || endOf(command) == MotionEnd::Open;
+		r.end = r.moving ? MotionEnd::Open : endOf(command); // over once the motor stands still
+		r.limit = getData()[axis]->hardLimitLockoutDir;
+#ifdef HOME_MOTOR
+		r.homed = HomeMotor::isHomed(axis);
+#endif
+		return r;
 	}
 
 	void setAutoEnable(bool enable)
@@ -314,13 +374,14 @@ namespace FocusMotor
 	void fill_data()
 	{
 		// setup motor pins
+		Preferences preferences;
 		preferences.begin("UC2", false);
 		if (pinConfig.MOTOR_A_STEP >= 0)
 		{
 			data[Stepper::A]->dirPin = pinConfig.MOTOR_A_DIR;
 			data[Stepper::A]->stpPin = pinConfig.MOTOR_A_STEP;
 			data[Stepper::A]->currentPosition = preferences.getInt(("motor" + String(Stepper::A)).c_str());
-			data[Stepper::A]->directionPinInverted = preferences.getInt("motainvert", false);
+			data[Stepper::A]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::A)).c_str(), false);
 			data[Stepper::A]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::A)).c_str(), false);
 			data[Stepper::A]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::A)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER);
 			data[Stepper::A]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::A)).c_str(), pinConfig.hardLimitEnabledA);	  // Disabled by default
@@ -333,7 +394,7 @@ namespace FocusMotor
 			data[Stepper::X]->dirPin = pinConfig.MOTOR_X_DIR;
 			data[Stepper::X]->stpPin = pinConfig.MOTOR_X_STEP;
 			data[Stepper::X]->currentPosition = preferences.getInt(("motor" + String(Stepper::X)).c_str());
-			data[Stepper::X]->directionPinInverted = preferences.getInt("motxinv", false);
+			data[Stepper::X]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::X)).c_str(), false);
 			data[Stepper::X]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::X)).c_str(), false);
 			data[Stepper::X]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::X)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER);
 			data[Stepper::X]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::X)).c_str(), pinConfig.hardLimitEnabledX);	  // Disabled by default
@@ -346,7 +407,7 @@ namespace FocusMotor
 			data[Stepper::Y]->dirPin = pinConfig.MOTOR_Y_DIR;
 			data[Stepper::Y]->stpPin = pinConfig.MOTOR_Y_STEP;
 			data[Stepper::Y]->currentPosition = preferences.getInt(("motor" + String(Stepper::Y)).c_str());
-			data[Stepper::Y]->directionPinInverted = preferences.getInt("motyinv", false);
+			data[Stepper::Y]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::Y)).c_str(), false);
 			data[Stepper::Y]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::Y)).c_str(), false);
 			data[Stepper::Y]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::Y)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER);
 			data[Stepper::Y]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::Y)).c_str(), pinConfig.hardLimitEnabledY);	  // Disabled by default
@@ -359,7 +420,7 @@ namespace FocusMotor
 			data[Stepper::Z]->dirPin = pinConfig.MOTOR_Z_DIR;
 			data[Stepper::Z]->stpPin = pinConfig.MOTOR_Z_STEP;
 			data[Stepper::Z]->currentPosition = preferences.getInt(("motor" + String(Stepper::Z)).c_str());
-			data[Stepper::Z]->directionPinInverted = preferences.getInt("motzinv", false);
+			data[Stepper::Z]->directionPinInverted = preferences.getBool(("dirInv" + String(Stepper::Z)).c_str(), false);
 			data[Stepper::Z]->joystickDirectionInverted = preferences.getBool(("joyDir" + String(Stepper::Z)).c_str(), false);
 			data[Stepper::Z]->joystickSpeedMultiplier = preferences.getFloat(("joySpd" + String(Stepper::Z)).c_str(), (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER_Z);
 			data[Stepper::Z]->hardLimitEnabled = preferences.getBool(("hlEn" + String(Stepper::Z)).c_str(), pinConfig.hardLimitEnabledZ);	  // Disabled by default
@@ -449,44 +510,30 @@ namespace FocusMotor
 			if (isActivated[iMotor] && getData()[iMotor]->stpPin >= 0)
 			{
 				Stepper s = static_cast<Stepper>(iMotor);
+				const int here = data[s]->currentPosition;
 				data[s]->absolutePosition = false;
 				data[s]->targetPosition = -1;
-				startStepper(iMotor, 0);
+				startStepper(iMotor);
 				delay(10);
 				stopStepper(iMotor);
 				data[s]->targetPosition = 1;
-				startStepper(iMotor, 0);
+				startStepper(iMotor);
 				delay(10);
 				stopStepper(iMotor);
+				setPosition(s, here); // where the axis stands is saved: it must not shift with every start
 			}
 		}
 	}
 #endif
 
-	void sendMotorPosition()
-	{
-		// send motor positions
-		for (int iMotor = 0; iMotor < MOTOR_AXIS_COUNT; iMotor++)
-		{
-			if (isActivated[iMotor])
-			{
-				sendMotorPos(iMotor, 0);
-			}
-		}
-	}
-
 	void setup()
 	{
-		// Initialize mutexes FIRST, before any other operations
-		if (xMutex == NULL)
-			xMutex = xSemaphoreCreateMutex();
-		if (xSerialMutex == NULL)
-			xSerialMutex = xSemaphoreCreateMutex();
+		for (int i = 0; i < MOTOR_AXIS_COUNT; i++)
+			s_command[i] = (uint16_t)(AxisReport::ID_RESTARTED << 8) | (uint16_t)MotionEnd::Reached;
 
 		// Common setup for all
 		setup_data();
 		fill_data();
-
 
 #ifdef USE_FASTACCEL
 #ifdef USE_TCA9535
@@ -496,8 +543,6 @@ namespace FocusMotor
 		FAccelStep::setupFastAccelStepper();
 #ifdef USE_TCA9535
 		testTca();
-#else
-		sendMotorPosition();
 #endif
 #endif
 
@@ -508,13 +553,8 @@ namespace FocusMotor
 		AccelStep::setupAccelStepper();
 #ifdef USE_TCA9535
 		testTca();
-#else
-		sendMotorPosition();
 #endif
 #endif
-		// NVS writes are now safe: all ISR-driven peripherals are initialised and
-		// any testTca() moves have completed.
-		_setupComplete = true;
 	}
 
 	void setHardLimit(int axis, bool enabled, bool polarity)
@@ -535,6 +575,7 @@ namespace FocusMotor
 		log_i("Set hard limit on axis %d: enabled=%d, polarity=%d", axis, enabled, polarity);
 
 		// Save to preferences
+		Preferences preferences;
 		preferences.begin("UC2", false);
 		preferences.putBool(("hlEn" + String(axis)).c_str(), enabled);
 		preferences.putBool(("hlPol" + String(axis)).c_str(), polarity);
@@ -561,6 +602,7 @@ namespace FocusMotor
 		if (md->hardLimitLockoutDir == dir)
 			return; // no change -> no NVS write
 		md->hardLimitLockoutDir = dir;
+		Preferences preferences;
 		preferences.begin("UC2", false);
 		preferences.putChar(("hlLock" + String(axis)).c_str(), dir);
 		preferences.end();
@@ -626,7 +668,17 @@ namespace FocusMotor
 
 		// Homing deliberately drives into endstops; the homing task owns the axis.
 		if (md->isHoming)
+		{
+			s_hlHoming[axis] = true;
 			return;
+		}
+		if (s_hlHoming[axis])
+		{
+			// Homing was stopped while it stood on a switch: the way into it is locked
+			s_hlHoming[axis] = false;
+			if (pressed && md->hardLimitLockoutDir == 0)
+				setHardLimitLockoutDir(axis, s_hlDirection[axis].atContact());
+		}
 		if (!prevValid)
 			return; // first sample: baseline only, never act on a synthetic edge
 
@@ -658,11 +710,11 @@ namespace FocusMotor
 			}
 			log_e("HARD LIMIT TRIGGERED on axis %d (endstop=%d, polarity=%d, dir=%d)",
 				  axis, endstopState, (int)md->hardLimitPolarity, (int)dir);
+			Hold hold; // no command starts the motor before the direction is locked
+			halt(axis);
 			setHardLimitLockoutDir(axis, dir); // persist so we can escape after a reboot
 			md->hardLimitTriggered = true;
-			s_stoppedByLimit[axis] = true; // before the stop: the report and TPDO1 carry it
-			stopStepper(axis);
-			sendMotorPos(axis, 0, -3); // one-shot error report
+			close(axis, MotionEnd::Limit);
 			return;
 		}
 
@@ -700,61 +752,64 @@ namespace FocusMotor
 #endif
 	}
 
-
-	static unsigned long lastSendTime = 0; // holds the last time positions were sent
-	const unsigned long interval = 2000;   // 2-second interval
+	// How the newest command ended, now that the motor is at rest. Open: the closed
+	// loop still corrects the move.
+	static MotionEnd endAtRest(int axis)
+	{
+		if (s_kind[axis] != MotorCommand::Move)
+			return MotionEnd::Error; // a jog ends by a stop or a limit only
+#ifdef AXIS_CONTROLLER
+		MotionEnd end;
+		if (s_closedLoop[axis] && AxisController::moveEnd(axis, end))
+			return end;
+#endif
+		updateData(axis);
+		return getData()[axis]->currentPosition == s_target[axis] ? MotionEnd::Reached : MotionEnd::Error;
+	}
 
 	void loop()
 	{
-
-		// Check for QID timeouts
-		QidRegistry::tickTimeout();
-
 #if !defined(CAN_CONTROLLER_CANOPEN) || (NODE_ROLE == 2)
 		checkHardLimits();
 #endif
 
+#if defined(USE_FASTACCEL) || defined(USE_ACCELSTEP)
+		Hold hold;
+		bool atRest = true;
 		for (int i = 0; i < MOTOR_AXIS_COUNT; i++)
 		{
-#if defined(USE_FASTACCEL) || defined(USE_ACCELSTEP)
-			// Skip axes that were never activated (no step pin configured)
 			if (!isActivated[i])
 				continue;
-
-			/*
-	#ifdef USE_FASTACCEL
-	log_i("FAS ax%d: ramp=0x%02x speedMHz=%ld curPos=%ld endPos=%ld qFull=%d",
-  i, FAccelStep::rampState(i),
-  (long)FAccelStep::getCurrentSpeedInMilliHz(i, true),
-  (long)FAccelStep::getCurrentPosition(i),
-  (long)FAccelStep::getPositionAfterCommandsCompleted(i),
-  FAccelStep::isQueueFull(i));
-	#endif
-*/
-
-			// checks if a stepper is still running
-			// seems like the i2c needs a moment to start the motor (i.e. act is async and loop is continously running, maybe faster than the motor can start)
-			if (waitForFirstRun[i])
+			if (getData()[i]->isHoming || isRunning(i)) // the homing task ends its own moves
 			{
-				waitForFirstRun[i]--;
+				atRest = false;
 				continue;
 			}
-			if (0)
-			{
-				log_i("Checking motor %d: isRunning=%d, stopped=%d, isforever=%d, isHoming=%d",
-					  i, isRunning(i), data[i]->stopped, data[i]->isforever, data[i]->isHoming);
-			}
-			if (isActivated[i] && !isRunning(i) && !data[i]->stopped && !data[i]->isforever && !data[i]->isHoming)
-			{
-				// If the motor is not running, we stop it, report the position and save the position
-				// This is the ordinary case if the motor is not connected via I2C/CAN
-				// Skip during homing - the homing task manages motor lifecycle
-				log_d("Stop Motor (2) %i in loop, mIsRunning %i, data[i]->stopped %i", i, isRunning(i), !data[i]->stopped);
-				stopStepper(i);
-			}
-
-#endif
+			if (!getData()[i]->stopped && !getData()[i]->isforever)
+				stopStepper(i); // the end of a move: pins the position
+			if (endOf(s_command[i]) != MotionEnd::Open)
+				continue;
+			const MotionEnd end = endAtRest(i);
+			if (end == MotionEnd::Open)
+				atRest = false;
+			else
+				close(i, end);
 		}
+
+		// Write the positions once all motors are at rest: the write stops the code
+		// that runs from the flash for some ms.
+		for (int i = 0; atRest && i < MOTOR_AXIS_COUNT; i++)
+		{
+			if (!isActivated[i] || !s_unsaved[i])
+				continue;
+			s_unsaved[i] = false;
+			updateData(i);
+			Preferences preferences;
+			preferences.begin("UC2", false);
+			preferences.putInt(("motor" + String(i)).c_str(), getData()[i]->currentPosition);
+			preferences.end();
+		}
+#endif
 	}
 
 	bool isRunning(int i)
@@ -772,115 +827,9 @@ namespace FocusMotor
 		return mIsRunning;
 	}
 
-	bool stoppedByLimit(int axis)
-	{
-		return axis >= 0 && axis < MOTOR_AXIS_COUNT && s_stoppedByLimit[axis];
-	}
-
-	// returns json {"steppers":[...]} as qid
-	void sendMotorPos(int i, int arraypos, int qid)
-	{
-		// Always update and persist position first, independent of serial mutex
-		updateData(i);
-		// Skip NVS write during setup: Preferences::putInt() disables the SPI flash
-		// cache, and if an RMT ISR fires at that moment the CPU panics with
-		// "Cache disabled but cached memory region accessed".
-		if (_setupComplete)
-		{
-			preferences.begin("UC2", false);
-			preferences.putInt(("motor" + String(i)).c_str(), data[i]->currentPosition);
-			preferences.end();
-		}
-
-		// Safety check: ensure mutex is initialized
-		if (xSerialMutex == NULL)
-		{
-			log_e("Serial mutex not initialized - cannot send motor position");
-			return;
-		}
-
-		// Protect entire function to prevent concurrent access to cJSON objects and serial output
-		// This prevents heap corruption when multiple threads try to send motor positions simultaneously
-		if (!xSemaphoreTake(xSerialMutex, pdMS_TO_TICKS(1000)))
-		{
-			log_w("Failed to acquire serial mutex for sendMotorPos");
-			return;
-		}
-
-		// update current position of the motor depending on the interface (already done above, refresh for JSON)
-		updateData(i);
-
-		cJSON *root = cJSON_CreateObject();
-		if (root == NULL)
-		{
-			xSemaphoreGive(xSerialMutex);
-			return; // Handle allocation failure
-		}
-
-		cJSON *stprs = cJSON_CreateArray();
-		if (stprs == NULL)
-		{
-			cJSON_Delete(root);
-			xSemaphoreGive(xSerialMutex);
-			return; // Handle allocation failure
-		}
-		cJSON_AddItemToObject(root, key_steppers, stprs);
-		if (qid == -1)
-			qid = data[i]->qid;
-		cJSON_AddNumberToObject(root, "qid", qid);
-
-		cJSON *item = cJSON_CreateObject();
-		if (item == NULL)
-		{
-			cJSON_Delete(root);
-			xSemaphoreGive(xSerialMutex);
-			return; // Handle allocation failure
-		}
-		cJSON_AddItemToArray(stprs, item);
-		cJSON_AddNumberToObject(item, key_stepperid, i);
-		cJSON_AddNumberToObject(item, key_position, data[i]->currentPosition);
-		cJSON_AddNumberToObject(item, "isDone", data[i]->stopped);
-		if (stoppedByLimit(i))
-			cJSON_AddNumberToObject(item, "hardLimit", 1);
-
-
-		arraypos++;
-
-#ifdef defined I2C_MASTER &&defined DIAL_CONTROLLER
-		i2c_master::pushMotorPosToDial();
-#endif
-
-		// CRITICAL: Serialize to string BEFORE releasing mutex to prevent doc from being freed
-		// This ensures atomic operation: create JSON -> serialize -> delete
-		char *jsonString = cJSON_PrintUnformatted(root);
-
-		// Check if serialization was successful before proceeding
-		if (jsonString == NULL)
-		{
-			log_e("Failed to serialize motor position JSON for motor %d", i);
-			cJSON_Delete(root);
-			xSemaphoreGive(xSerialMutex);
-			return;
-		}
-
-		// Delete cJSON object immediately after serialization
-		cJSON_Delete(root);
-		root = NULL;
-
-		// Release mutex AFTER JSON operations are complete
-		xSemaphoreGive(xSerialMutex);
-
-		// Now send the pre-serialized string through the safe output queue
-		SerialProcess::safeSendJsonString(jsonString);
-
-		// Free the serialized string - cJSON_PrintUnformatted allocates with malloc
-		free(jsonString);
-		jsonString = NULL;
-
-	}
-
 	void stopStepper(int i)
 	{
+		Hold hold;
 		// Stop local stepper (CAN routing handled by DeviceRouter)
 #if defined(USE_FASTACCEL)
 		FAccelStep::stopFastAccelStepper(i);
@@ -894,17 +843,8 @@ namespace FocusMotor
 		MotorData *m = getData()[i];
 		i2c_master::stopStepper(m, i);
 #endif
+		s_unsaved[i] = true;
 		log_i("stopStepper Focus Motor %i, stopped: %i", i, data[i]->stopped);
-		// only send motor data if it was running before
-		sendMotorPos(i, 0);
-		QidRegistry::reportActionDone(data[i]->qid);
-	}
-
-	uint32_t getPosition(Stepper s)
-	{
-		log_i("Getting motor %i position", s);
-		updateData(s);
-		return getData()[s]->currentPosition;
 	}
 
 	void setPosition(Stepper s, int pos)
@@ -915,12 +855,6 @@ namespace FocusMotor
 		AccelStep::setPosition(s, pos);
 #endif
 		getData()[s]->currentPosition = pos;
-	}
-
-	void move(Stepper s, int steps, bool blocking)
-	{
-#ifdef USE_FASTACCEL
-		FAccelStep::move(s, steps, blocking);
-#endif
+		s_unsaved[s] = true;
 	}
 }

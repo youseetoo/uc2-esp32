@@ -110,23 +110,11 @@ namespace DigitalInController
 
 	// ── Emergency-STOP implementation ────────────────────────────────────
 
-	// Emit the async {"emergency":...} serial event so the UC2-REST bridge can
-	// react via its registered callback. qid 0 marks an unsolicited event
-	// (host-issued command qids start at 1).
 	static void emitEmergencyEvent(bool active)
 	{
-		cJSON *doc = cJSON_CreateObject();
-		if (doc == NULL)
-			return;
-		cJSON *em = cJSON_CreateObject();
-		cJSON_AddItemToObject(doc, "emergency", em);
-		cJsonTool::setJsonInt(em, "active", active ? 1 : 0);
-		cJSON_AddStringToObject(em, "reason", "estop");
-		if (active)
-			cJSON_AddStringToObject(em, "msg",
-				"Emergency stop activated! Shutting down all systems.");
-		cJsonTool::setJsonInt(doc, "qid", 0);
-		SerialProcess::serialize(doc); // wraps in ++\n..\n--\n and frees doc
+		cJSON *estop = cJSON_CreateObject();
+		cJSON_AddNumberToObject(estop, "active", active ? 1 : 0);
+		SerialProcess::event("estop", estop);
 	}
 
 	// Fire once per stable transition of the E-stop line.

@@ -184,8 +184,7 @@ namespace DacController
 	void drive_galvo(void *parameter)
 	{
 		// FIXME:_ This is the "Fake" galvo if we cannot access pin 25/26 - should run in background
-		Serial.println("Starting fake galvo");
-		Serial.println(frequency);
+		log_i("Starting fake galvo, frequency %lu", (unsigned long)frequency);
 		fake_galvo_running = true;
 		pinMode(pinConfig.dac_fake_1, OUTPUT);
 		pinMode(pinConfig.dac_fake_2, OUTPUT);

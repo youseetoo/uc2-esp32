@@ -72,6 +72,7 @@ Preferences preferences;
 #endif
 #ifdef MOTOR_CONTROLLER
 #include "src/motor/FocusMotor.h"
+#include "src/motor/Motion.h"
 #include "src/motor/MotorGamePad.h"
 #include "src/motor/SyncLatch.h"
 #endif
@@ -92,11 +93,9 @@ Preferences preferences;
 #ifdef USE_TCA9535
 #include "src/i2c/tca_controller.h"
 #endif
-#if defined(CAN_BUS_ENABLED) && !defined(CAN_CONTROLLER_CANOPEN)
-#include "src/can/can_transport.h"
-#endif
 #ifdef CAN_CONTROLLER_CANOPEN
 #include "src/canopen/CANopenModule.h"
+#include "src/canopen/CanOpenOTA.h"
 CANopenModule canopenModule;
 #endif
 #ifdef GPIO_CAN_SLAVE_CONTROLLER
@@ -216,40 +215,29 @@ extern "C" void looper(void *p)
 			AxisController::loop();
 		}
 #endif
-#ifdef HOME_MOTOR
-		if (runtimeConfig.home) {
-			HomeMotor::loop();
-			vTaskDelay(1);
-		}
-#endif
 #ifdef DIGITAL_IN_CONTROLLER
 		if (runtimeConfig.digitalIn) {
 			DigitalInController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef DIAL_CONTROLLER
 		if (runtimeConfig.dial) {
 			DialController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef TMC_CONTROLLER
 		if (runtimeConfig.tmc) {
 			TMCController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef LASER_CONTROLLER
 		if (runtimeConfig.laser) {
 			LaserController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef LED_CONTROLLER
 		if (runtimeConfig.led) {
 			LedController::loop();
-			vTaskDelay(1);
 		}
 		SignalController::loop();
 #endif
@@ -257,48 +245,41 @@ extern "C" void looper(void *p)
 #ifdef MESSAGE_CONTROLLER
 		if (runtimeConfig.message) {
 			MessageController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef BLUETOOTH
 		if (runtimeConfig.bluetooth) {
-			// Check for long-press homing on PS4/PS5 controller buttons
 			checkBtButtonLongPress();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef MOTOR_CONTROLLER
 		if (runtimeConfig.motor) {
 			FocusMotor::loop();
-			vTaskDelay(1);
 		}
+		Motion::loop(); // a CAN master may have no motors of its own
 #endif
 #ifdef I2C_MASTER
 		i2c_master::loop();
-		vTaskDelay(1);
+		vTaskDelay(1); // it counts the passes
 #endif
 #ifdef PID_CONTROLLER
 		if (runtimeConfig.pid) {
 			PidController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef SCANNER_CONTROLLER
 		if (runtimeConfig.scanner) {
 			ScannerController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef GALVO_CONTROLLER
 		if (runtimeConfig.galvo) {
 			GalvoController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef HEAT_CONTROLLER
 		if (runtimeConfig.heat) {
 			HeatController::loop();
-			vTaskDelay(1);
 		}
 #endif
 #ifdef TMP102_CONTROLLER
@@ -320,19 +301,11 @@ extern "C" void looper(void *p)
 #ifdef THERMAL_CONTROLLER
 		ThermalController::loop();
 #endif
-#if defined(CAN_BUS_ENABLED) && !defined(CAN_CONTROLLER_CANOPEN)
-		// Handle OTA updates in non-blocking mode
-		can_controller::handleOtaLoop();
-		// Handle pending scan results
-		can_controller::loop();
-		vTaskDelay(1);
-#endif
 #ifdef CAN_CONTROLLER_CANOPEN
 		canopenModule.loop();
 #endif
 #ifdef GPIO_CAN_SLAVE_CONTROLLER
 		GpioCanSlave::loop();
-		vTaskDelay(1);
 #endif
 
 
@@ -340,12 +313,11 @@ extern "C" void looper(void *p)
 		if ((pinConfig.dumpHeap|| 0)  && lastHeapUpdateTime + 500000 < esp_timer_get_time())
 		{ //
 			/* code */
-			char buffer[64];
-			snprintf(buffer, sizeof(buffer), "free heap:%lu", (unsigned long)ESP.getFreeHeap());
-			SerialProcess::safePrintln(buffer);
+			log_i("free heap: %lu", (unsigned long)ESP.getFreeHeap());
 			lastHeapUpdateTime = esp_timer_get_time();
 		}
-		// Allow other tasks to run and reset the WDT
+		// Lets the other tasks run. No pause per module: a request of the host and a command from the
+		// CAN bus wait for a whole pass.
 		vTaskDelay(pdMS_TO_TICKS(1));
 	}
 	vTaskDelete(NULL);
@@ -367,7 +339,7 @@ static BtButtonState btCrossState = {false, 0, false};
 static BtButtonState btCircleState = {false, 0, false};
 static BtButtonState btSquareState = {false, 0, false};    // also drives the bus-power long-press toggle
 
-// Combined Triangle handler: short press = hard limit release
+// Combined Triangle handler: short press = message to the host
 static void handleTriangleCombined(int pressed)
 {
     if (pressed)
@@ -380,7 +352,7 @@ static void handleTriangleCombined(int pressed)
     {
         if (btTriangleState.isPressed && !btTriangleState.longPressTriggered)
         {
-            // Short press - call MessageController for hard limit release
+            // Short press - tell the host
             #ifdef MESSAGE_CONTROLLER
             MessageController::triangle_changed_event(1); // pressed
             MessageController::triangle_changed_event(0); // released
@@ -456,7 +428,7 @@ static void handleSquareCombined(int pressed)
             uint32_t pressDuration = millis() - btSquareState.pressStartTime;
             if (pressDuration > 3000)
             {
-                SerialProcess::safePrintln("Square button long-press detected, rebooting...");
+                log_w("Square button long-press detected, rebooting...");
                 ESP.restart();
             }
             else
@@ -503,10 +475,6 @@ extern "C" void setupApp(void)
 	log_i("SetupApp");
 	// setup debugging level
 	esp_log_level_set("*", ESP_LOG_DEBUG); // set all components to INFO level
-
-	//delay(10000);
-	// switch off debug messages 
-	//esp_log_level_set("*", ESP_LOG_NONE);
 #ifdef DESP32S3_MODEL_XIAO
   pinMode(LED_BUILTIN, OUTPUT);
 #endif	
@@ -516,10 +484,6 @@ extern "C" void setupApp(void)
 	State::setup();
 #ifdef I2C_MASTER
 	i2c_master::setup();
-#endif
-#if defined(CAN_BUS_ENABLED) && !defined(CAN_CONTROLLER_CANOPEN)
-	// CAN bus must be initialized before dial controller (when dial acts as CAN master)
-	can_controller::setup();
 #endif
 #ifdef GPIO_CAN_SLAVE_CONTROLLER
 	// Must run BEFORE canopenModule.setup() — it patches the TPDO2 COB-ID
@@ -538,6 +502,16 @@ extern "C" void setupApp(void)
 	if (runtimeConfig.isSlave())
 		SyncLatch::setupSlave();
 #endif
+#ifdef USE_TCA9535
+	tca_controller::init_tca();
+#endif
+#ifdef MOTOR_CONTROLLER
+	// Must run BEFORE canopenModule.setup(): the CAN task asks for the position from its
+	// first ms on, and a stepper driver that has not got the stored one yet answers 0.
+	if (runtimeConfig.motor) {
+		FocusMotor::setup();
+	}
+#endif
 #ifdef CAN_CONTROLLER_CANOPEN
 	canopenModule.setup();
 #endif
@@ -549,14 +523,6 @@ extern "C" void setupApp(void)
 #endif
 	// FanController::setup() runs later, AFTER Tmp102Controller::setup()
 	// (which is responsible for Wire.begin() on the canopen-master build).
-#ifdef USE_TCA9535
-	tca_controller::init_tca();
-#endif
-#ifdef MOTOR_CONTROLLER
-	if (runtimeConfig.motor) {
-		FocusMotor::setup();
-	}
-#endif
 #ifdef ANALOG_IN_CONTROLLER
 	if (runtimeConfig.analogIn) {
 		AnalogInController::setup();
@@ -733,14 +699,18 @@ PtzRouter::begin();
 //#ifdef BUZZER_CONTROLLER //TODO: We have to add this to the cmakelist.txt
 BuzzerController::setup();
 //#endif
-SerialProcess::safePrintln("{'setup':'done'}");
+SerialProcess::event("start"); // ready; a host that was connected learns of the restart
 }
 
 extern "C" void app_main(void)
 {
 	// Disable brownout detector
 	// WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
-	// esp_log_level_set("*", ESP_LOG_NONE);
+#if CORE_DEBUG_LEVEL == 0
+	// A release image sends the lines of the protocol on this port and nothing else.
+	// ESP-IDF has log lines of its own, which the level of a build does not cover.
+	esp_log_set_vprintf([](const char *, va_list) { return 0; });
+#endif
 	log_i("Start setup");
 	
 	// IMPORTANT: Set RX buffer size BEFORE Serial.begin()!
@@ -753,8 +723,7 @@ extern "C" void app_main(void)
 	// Start Serial
 	Serial.begin(pinConfig.BAUDRATE); // default is 115200
 	delay(100); // Give serial time to initialize
-	Serial.println("DEBUG: Serial initialized");
-	Serial.printf("DEBUG: Baudrate=%lu, RX buffer size will be set\n", pinConfig.BAUDRATE);
+	log_i("Serial initialized, baudrate %lu", pinConfig.BAUDRATE);
 	
 	// ------------------------------------------------------------------
     // DEBUG-only block
@@ -795,6 +764,9 @@ extern "C" void app_main(void)
 		log_i("NVS flash initialized");
 	}
 	ESP_ERROR_CHECK(ret);
+#if defined(CAN_CONTROLLER_CANOPEN) && !defined(CANOPEN_OTA_NO_RECEIVER)
+	CanOpenOTA::beginProbation(); // first, so that an image that crashes further down is given up
+#endif
 	// read if boot went well from preferences // TODO: Some ESPs have this problem apparently... not sure why
 	log_i("Reading boot preferences");
 	preferences.begin("boot_prefs", false);
@@ -803,7 +775,7 @@ extern "C" void app_main(void)
 	if (false and !hasBooted)
 	{ // some ESPs are freaking out on start, but this is not a good solution
 		// Set the flag to indicate that the ESP32 has booted once
-		SerialProcess::safePrintln("First boot");
+		log_i("First boot");
 		preferences.putBool("hasBooted", true);
 		preferences.end();
 		ESP.restart(); // Restart the ESP32 immediately
@@ -814,23 +786,13 @@ extern "C" void app_main(void)
 	log_i("Setting up serial for XIAO");
 	Serial.setTimeout(pinConfig.serialTimeout);
 	
-	// Note: RX/TX buffer sizes are set BEFORE Serial.begin() above
-	// The calls below are no longer needed and are kept for reference only
-	#ifndef ESP32S3_MODEL_XIAO
-	// For ESP32 classic boards
-	Serial.println("DEBUG: Using ESP32 classic configuration");
-	#endif
-	
-	#ifdef ESP32S3_MODEL_XIAO
-	// Do NOT call Serial.setTxTimeoutMs(0) here. In the HWCDC (USB-Serial/JTAG)
+	// Do NOT call Serial.setTxTimeoutMs(0) on an ESP32-S3. In the HWCDC (USB-Serial/JTAG)
 	// driver a zero timeout makes HWCDC::flush() conclude "host gone" right
 	// away: it marks the port disconnected and discards the TX ring buffer.
-	// serialOutputTask flushes after every message, so every reply longer than
+	// The writer of SerialProcess flushes after every line, so every line longer than
 	// one 64-byte USB packet was truncated, and the rest only trickled out with
-	// the next write. The default (100 ms) only blocks serialOutputTask, and
+	// the next write. The default (100 ms) only blocks that writer, and
 	// only while a host is attached but not reading.
-	Serial.println("DEBUG: Using ESP32S3 XIAO configuration");
-	#endif
 
 	// initialize the pin/settings configurator
 	log_i("Config::setup");
@@ -842,13 +804,6 @@ extern "C" void app_main(void)
 	// initialize the module controller
 	setupApp();
 
-	// print heap just before launching the main loop for the first time
-	if(0){
-		char buffer[64];
-		snprintf(buffer, sizeof(buffer), "free heap:%lu", (unsigned long)ESP.getFreeHeap());
-		SerialProcess::safePrintln(buffer);
-	}
-	
 	// Run main loop on Core 1, let motor tasks use Core 0 for separation
 	xTaskCreatePinnedToCore(&looper, "loop", pinConfig.MAIN_TASK_STACKSIZE, NULL, pinConfig.DEFAULT_TASK_PRIORITY, NULL, 1);
 	// xTaskCreate(&looper, "loop", 8128, NULL, 5, NULL);

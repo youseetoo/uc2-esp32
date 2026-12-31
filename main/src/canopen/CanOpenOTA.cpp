@@ -27,6 +27,7 @@ extern "C" {
 #include "OD.h"
 }
 
+#include <Preferences.h>
 #include <esp_ota_ops.h>
 #include <esp_log.h>
 #include <rom/crc.h>
@@ -66,6 +67,66 @@ static OD_extension_t s_otaSizeExt;
 // Forward declarations (resetOtaState is defined further down with the
 // rest of the internal helpers).
 static void resetOtaState();
+
+// ============================================================================
+// Probation of a new image
+// ============================================================================
+
+static constexpr uint8_t  PROBATION_STARTS  = 3;      // a crash or watchdog reset counts as one
+static constexpr uint32_t PROBATION_OK_MS   = 10000;  // still on the bus after this: it stays
+static constexpr uint32_t PROBATION_FAIL_MS = 30000;  // not on the bus by then: back
+
+static bool s_onProbation = false;
+
+// Starts of a new image so far, in NVS; 0 = no probation
+static uint8_t probationStarts(int set = -1)
+{
+    Preferences prefs;
+    prefs.begin("ota", false);
+    if (set == 0) prefs.remove("starts");
+    else if (set > 0) prefs.putUChar("starts", set);
+    uint8_t n = prefs.getUChar("starts", 0);
+    prefs.end();
+    return n;
+}
+
+static void backToPreviousImage()
+{
+    s_onProbation = false;
+    probationStarts(0);
+    // Two app slots: the next one to update holds the image before. The call checks it.
+    esp_err_t err = esp_ota_set_boot_partition(esp_ota_get_next_update_partition(NULL));
+    if (err != ESP_OK) {
+        log_e("no previous image to go back to: 0x%x", err);
+        return;
+    }
+    log_e("new image was not on the CAN bus, going back to the one before");
+    esp_restart();
+}
+
+void CanOpenOTA::beginProbation()
+{
+    uint8_t starts = probationStarts();
+    if (starts == 0) return;
+    if (starts > PROBATION_STARTS) {
+        backToPreviousImage();
+        return;
+    }
+    probationStarts(starts + 1);
+    s_onProbation = true;
+}
+
+void CanOpenOTA::checkProbation(uint32_t lastTxOkMs)
+{
+    if (!s_onProbation || millis() < PROBATION_OK_MS) return;
+    if (lastTxOkMs != 0 && millis() - lastTxOkMs < 3000) { // a heartbeat goes out every second
+        s_onProbation = false;
+        probationStarts(0);
+        log_i("new image is on the CAN bus, it stays");
+    } else if (millis() > PROBATION_FAIL_MS) {
+        backToPreviousImage();
+    }
+}
 
 // ============================================================================
 // Deferred reboot task — fires after the SDO END_RSP has had time to go out.
@@ -358,6 +419,7 @@ static ODR_t onOtaWriteChunk(OD_stream_t* stream, const void* buf,
             return ODR_HW;
         }
 
+        probationStarts(1);
         OD_OTA_STATUS = CANOPEN_OTA_COMPLETE;
         s_otaStarted = false;
         log_i("OTA complete and verified. Boot partition set to %s",

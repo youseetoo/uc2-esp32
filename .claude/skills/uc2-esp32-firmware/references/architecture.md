@@ -1,6 +1,7 @@
 # Architecture
 
-Checked against commit 2d9501ae. Paths are relative to the repo root.
+Checked against commit 2d9501ae; tasks, requests, replies and motions after the change to serial
+protocol 3. Paths are relative to the repo root.
 
 ## Boot order (main/main.cpp)
 1. `app_main()` sets the serial RX buffer to 8192 and TX to 2048 bytes before
@@ -11,22 +12,23 @@ Checked against commit 2d9501ae. Paths are relative to the repo root.
    `uc2cfg` (compile-time defaults for missing keys).
 4. `setupApp()`, in this order: `SerialProcess::setup()`, `State::setup()` (CAN bus power on), the
    setups that patch `OD_PERSIST_COMM` before the stack starts (`GpioCanSlave::setup`,
-   `PtzKeyboard::setup`, `SyncLatch::setupSlave` on motor slaves), `canopenModule.setup()`, the
-   module setups (each under its `#ifdef`, most also under `runtimeConfig.<module>`;
-   `GalvoController::setup()` only if `runtimeConfig.galvo`), then `RoutingTable::buildDefault()`,
-   `applyNvsOverrides()`, `logAll()`, the joystick/PTZ routers, `BuzzerController::setup()`, and the
-   line `{'setup':'done'}`.
+   `PtzKeyboard::setup`, `SyncLatch::setupSlave` on motor slaves), `FocusMotor::setup()` (the CAN
+   task asks for the position from its first ms on, so the stored one is loaded before it starts),
+   `canopenModule.setup()`, the other module setups (each under its `#ifdef`, most also under
+   `runtimeConfig.<module>`; `GalvoController::setup()` only if `runtimeConfig.galvo`), then
+   `RoutingTable::buildDefault()`, `applyNvsOverrides()`, `logAll()`, the joystick/PTZ routers,
+   `BuzzerController::setup()`, and the event `start`.
 5. `app_main()` starts task `loop` (`looper()`) pinned to core 1. `looper()` calls
    `esp_task_wdt_init(WDTIMEOUT /*10 s*/, true)` and subscribes itself; each pass: watchdog reset,
    `SerialProcess::loop()`, `DigitalInController::checkEmergencyStop()`, the enabled module `loop()`s,
-   `canopenModule.loop()`, `vTaskDelay(1 ms)`.
+   `Motion::loop()`, `canopenModule.loop()`, `vTaskDelay(1 ms)`.
 
 ## Tasks
 | Task | Created in | Core | Priority | Job |
 |---|---|---|---|---|
-| `loop` | main.cpp `app_main` | 1 | `pinConfig.DEFAULT_TASK_PRIORITY` (0) | serial input framing, module loops, pending CAN commands (`CANopenModule::loop`) |
-| `serialtask` | `SerialProcess::setup` | any | 0 | runs `jsonProcessor` per queued document; on a master the SDO writes block here |
-| `serialout` | `SerialProcess::setup` | the core that ran setup: 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y` in all `sdkconfig.UC2_canopen_*`) | 1 | writes framed replies; pinned because HWCDC writes from the other core lost data (comment in `SerialProcess::setup`) |
+| `loop` | main.cpp `app_main` | 1 | `pinConfig.DEFAULT_TASK_PRIORITY` (0) | reads the serial port, module loops, ends of motions (`Motion::loop`), pending CAN commands (`CANopenModule::loop`) |
+| `requests` | `SerialProcess::setup` | any | 0 | runs one request after the other and sends its reply; on a master the SDO writes block here, and with them the requests behind, also a Stop |
+| `serialout` | `SerialProcess::setup` | the core that ran setup: 0 (`CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y` in all `sdkconfig.UC2_canopen_*`) | 1 | writes the lines; pinned because HWCDC writes from the other core lost data (comment in `SerialProcess::setup`) |
 | `TWAI_ctrl` | `CANopenModule::setup` | any | 5 | TWAI driver, 32-frame RX/TX queues, bus-off recovery, node liveness, TPDO2 sniffers on the master |
 | `CO_MAIN` | `CANopenModule::setup` | any | 3 | CANopenNode init and communication resets (6000 B stack) |
 | `CO_TMR` | `CO_main_task` | any | 4 | every 1 ms: SYNC, RPDO, `syncRpdoToModules()`, `syncModulesToTpdo()`, TPDO |
@@ -36,52 +38,36 @@ Checked against commit 2d9501ae. Paths are relative to the repo root.
 Priorities of the CAN tasks: `#define`s near the top of main/src/canopen/CANopenModule.cpp.
 `CONFIG_FREERTOS_HZ=1000` in the sdkconfig files, so `vTaskDelay(1)` is 1 ms.
 
-## Serial protocol (main/src/serial/SerialProcess.cpp)
-Input
-- One JSON object per line. Bytes before `{` are ignored; braces inside strings do not count; the
-  object ends at the matching `}`.
-- A newline before the object closes discards it and answers
-  `{"error":"Malformed JSON - unterminated object"}`, so pretty-printed JSON never works.
-- 8 KB frame buffer (`"Input buffer overflow"`), 2 s timeout for an unfinished frame
-  (`"Malformed JSON - frame timeout"`), `"Failed to parse JSON"` for invalid JSON.
-- Parsed documents go into a 16-entry queue (dropped when full). `"task":"/x"` runs one command;
-  `"tasks":[{...},{...}]` runs each item, repeated `"nTimes"` times.
-- While a CAN OTA transfer is active, `SerialProcess::loop()` hands every byte to
-  `OtaBinaryReceive::processBytes()`.
+## Requests and replies (main/src/serial/SerialProcess.cpp)
+DOCS/SERIAL_PROTOCOL.md describes what goes over the port. In the code:
+- `loop()` reads lines (8 KB). No JSON object: dropped and counted. The rest goes into a queue of 16; a
+  request that does not fit is refused with `busy` right there.
+- `requestTask()` takes one request after the other: `run()`, `reply()`, `Motion::replied(qid)` (the end
+  of a motion never overtakes its reply), then it deletes the request.
+- A handler that needs a second or more calls `letOthersPass()` between its steps, as the bus scan does: it
+  runs what waits, in order, up to a `/can_act` or `/ota_start`. The stack then holds two requests.
+- `run()` asks `DeviceRouter::routeCommand(task, doc)` first (main/src/canopen/DeviceRouter.cpp, compiled in
+  every build; `nullptr` = not mine), then the `else if` chain, mostly gated by `runtimeConfig.<module>`,
+  then refuses with `unknown_task`.
+- A handler returns the body of the reply: `cJSON*` (data, `Reply::ok()`, `Reply::refuse(word, message)`), or
+  `int` in some older modules (below 0 = `bad_request`). `reply()` adds `qid` and `ok`, takes the body over
+  and deletes it. Returning the request itself frees it twice.
+- `send()` waits while the queue for `serialout` (32 lines) is full; `event()` never waits: an event that
+  finds it full is lost, and the next one carries `lost`.
+- While a CAN OTA transfer is active, `loop()` hands every byte to `OtaBinaryReceive::processBytes()`.
+- Besides these lines the port carries only ESP log lines at `CORE_DEBUG_LEVEL` (release envs use 0: none).
 
-Output
-- Replies are framed `++\n<json>\n--\n` and go through a 10-entry output queue (dropped after
-  100 ms when full).
-- Not framed or not valid JSON: `{"task":"/b"}` answers `++{'b':N}--`; boot prints
-  `{'setup':'done'}`; `DEBUG:` lines; ESP log lines at `CORE_DEBUG_LEVEL` (release envs use 0).
-- Asynchronous lines: `{"qid":N,"state":"done"|"timeout"|"error"}` (QidRegistry),
-  `{"steppers":[{...,"isDone":1}]}` when a remote motor stops, `{"gpio":...}` and `{"ptz":...}`
-  forwarded from TPDO2 of the GPIO and PTZ nodes.
-
-## Dispatch (SerialProcess::jsonProcessor)
-1. `DeviceRouter::routeCommand(task, doc)` (main/src/canopen/DeviceRouter.cpp, compiled in every
-   build) returns a reply or `nullptr`.
-2. Otherwise the `else if` chain in `jsonProcessor`: can, signal/indicator, buzzer, message, state,
-   modules, route, heat, temp, fan, display, qid, config and others under their flags. Most cases
-   are gated by `runtimeConfig.<module>`.
-3. Otherwise `serialize(-1)` -> `{"qid":-1,"success":-1}` (the request qid is lost).
-
-## Replies
-- `act`/`get` return `int` or `cJSON*`. `serialize(int q)` sends `{"qid":q,"success":s}` with s = 1,
-  0 or -1 for q > 0, q == 0, q < 0, so a command sent without qid reports `"success":0`.
-  `serialize(cJSON*)` sends the object and deletes it. `serialTask` deletes the request; returning
-  the request as the reply frees it twice (the `/tmc_get` crash in DOCS/INTERFACE_REVIEW_2026-10.md
-  section 1).
-- qid echo: copy the request qid into every reply at top level
-  (`cJsonTool::getJsonInt(doc, "qid")`). Endpoints that still miss it are listed in the review
-  (section 2); the local `GalvoController::act` replies (slave/standalone) carry no qid either, only
-  `GalvoController::get` echoes it.
-- Completion: `QidRegistry::registerQid(qid, nActions[, timeoutMs])` when the action starts,
-  `reportActionDone(qid)` per finished action, `reportActionError(qid)` on failure. 8 slots
-  (`QID_REGISTRY_SIZE`), 30 s default timeout (`QID_DEFAULT_TIMEOUT_MS`), main/src/qid/QidRegistry.h.
-  `/qid_state`, `/qid_pause`, `/qid_resume` query and control it.
-- The review counts several acknowledgement vocabularies (`success` int or bool, `return`, `ok`,
-  `status`, `ota_status`); follow the pattern of the endpoint you extend and always add `qid`.
+## Motions (main/src/motor/Motion.cpp)
+- `/motor_act`, `/motor_get`, `/home_act`, both scans and the gamepad (`Motion::drive`) all go through it, for
+  motors of this board and of the bus alike.
+- `MotionRequests` (host-tested) keeps up to 8 open requests with their axes. Each command to an axis gets an
+  id (16-254); the axis reports position, status and the id they belong to (`AxisReport` in MotionReport.h:
+  the status byte of the CAN frame). A report with that id that says "over" ends the axis; a newer command
+  ends it as `replaced`; 3 s without a report as `error`.
+- One `end` line per request, when all its axes are over. Ends of commands that nobody waits for (gamepad)
+  become the event `position` when the axis stands.
+- One scan at a time (`scanStart`/`scanMove`/`scanEnd`); while it runs, every other motion is refused with
+  `busy` and a Stop of one of its axes stops the scan.
 
 ## Routing (main/src/canopen/RoutingTable.*, DeviceRouter.*)
 - Row `RouteEntry{type, logicalId, where, nodeId, subAxis}`; types MOTOR, LASER, LED, GALVO, HOME,

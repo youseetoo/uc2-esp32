@@ -44,7 +44,7 @@ Stepper motor control with TMC2209 driver, up to 4 axes per node
 | `0x2001` | 1..4 | `motor_actual_position` | I32 | ro | tpdo1 | Current encoder/step counter position. Updated by syncModulesToTpdo every cycle. |
 | `0x2002` | 1..4 | `motor_speed` | U32 | rw | rpdo1 | Maximum speed for the next move. Persists across moves. |
 | `0x2003` | 0 | `motor_command_word` | U8 | rw | rpdo1 | Per-axis trigger bitmask. Slave reads, executes, clears. |
-| `0x2004` | 1..4 | `motor_status_word` | U8 | ro | tpdo1 | Per-axis status (bit 0 running, bit 1 1 Hz toggle, bit 2 last move ended by a... |
+| `0x2004` | 1..4 | `motor_status_word` | U8 | ro | tpdo1 | Per-axis state, written by AxisReport::status() in motor/MotionReport.h. Belo... |
 | `0x2005` | 1..4 | `motor_enable` | U8 | rw | rpdo2 | 1=driver enabled, 0=disabled (released). Maps to /motor_set isen. |
 | `0x2006` | 1..4 | `motor_acceleration` | U32 | rw | SDO only | Acceleration profile. SDO-only — set once, used for all moves. |
 | `0x2007` | 1..4 | `motor_is_absolute` | U8 | rw | rpdo2 | 0=relative move, 1=absolute move. Per-axis. |
@@ -55,6 +55,7 @@ Stepper motor control with TMC2209 driver, up to 4 axes per node
 | `0x200C` | 1..4 | `motor_sync_position` | I32 | ro | — | Strobed sweep: step count latched when the last SYNC was received. Sent in TP... |
 | `0x200D` | 1..4 | `motor_sync_count` | U16 | ro | — | Strobed sweep: SYNCs latched since the latch was enabled (1 = first frame). S... |
 | `0x200E` | 1..4 | `motor_sync_latch_enable` | U8 | rw | — | Strobed sweep: 1 = latch the position on every SYNC and send TPDO3; writing 1... |
+| `0x200F` | 1..4 | `motor_command_id` | U8 | rw | SDO only | Id of the motor or homing command that follows (16..254). Written before the ... |
 
 ### Homing — base `0x2010`
 
@@ -72,7 +73,7 @@ Sensorless or endstop-based homing
 | `0x2013` | 1..4 | `homing_timeout` | U32 | rw | SDO only |  |
 | `0x2014` | 1..4 | `homing_endstop_release` | I32 | rw | SDO only | Distance to back off after touching endstop |
 | `0x2015` | 1..4 | `homing_endstop_polarity` | U8 | rw | SDO only | 0=normally low, 1=normally high |
-| `0x2016` | 1..4 | `homing_status` | U8 | ro | tpdo1 | Per-axis homing phase. TPDO-broadcast on change so the master can fire an asy... |
+| `0x2017` | 1..4 | `motor_reported_id` | U8 | ro | tpdo1 | Id of the command the status word 0x2004 belongs to: 0 = not from the bus (ga... |
 
 ### Tmc — base `0x2020`
 
@@ -277,6 +278,7 @@ Firmware version, board info, runtime stats
 | `0x2508` | 0 | `build_timestamp` | STRING | ro | SDO only | Firmware build date+time (__DATE__ __TIME__). Reported by bus scan. |
 | `0x2509` | 0 | `mac_address` | STRING | ro | SDO only | Factory MAC as AA:BB:CC:DD:EE:FF. Lower 32 bits also feed x1018:4 serialNumbe... |
 | `0x250A` | 0 | `commanded_node_id` | U8 | wo | SDO only | Master writes 1..127 to reassign this node's CAN id (provisioning, typically ... |
+| `0x250B` | 0 | `protocol` | U8 | ro | SDO only | Version of the serial and CAN protocol of this node (UC2_PROTOCOL in main/src... |
 
 ### Galvo — base `0x2600`
 
@@ -409,7 +411,7 @@ Firmware update via SDO block transfer
 
 - COB-ID: `0x180 + node_id`
 - Direction: s2m
-- Description: Motor actual position + status + homing status — slave PUSHES on change
+- Description: Motor actual position + status + id of the command it belongs to — slave PUSHES on change
 - Event timer: 100 ms
 - Inhibit time: 5 ms
 
@@ -417,7 +419,7 @@ Firmware update via SDO block transfer
 |---|-----------|------|---------|
 | 1 | `0x2001:01` | 32 | `motor_actual_position` |
 | 2 | `0x2004:01` | 8 | `motor_status_word` |
-| 3 | `0x2016:01` | 8 | `homing_status` |
+| 3 | `0x2017:01` | 8 | `motor_reported_id` |
 
 ### TPDO2
 

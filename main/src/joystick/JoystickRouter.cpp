@@ -2,16 +2,7 @@
 //
 // Runs on the ESP32-S3 USB-host bridge node (NODE_ROLE=2, no actuator
 // controllers compiled in). Reads decoded DS4 state from
-// JoystickUsbHost::getQueue() and issues expedited SDO writes that mirror
-// DeviceRouter's REMOTE branches:
-//   - motor:  DeviceRouter.cpp:285-315  (6 writes per axis change)
-//   - laser:  DeviceRouter.cpp:464-498  (1 write)
-//   - LED:    DeviceRouter.cpp:615-696  (1..5 writes)
-//
-// DeviceRouter itself can't be used here: handleMotorAct/LaserAct/LedAct
-// are #ifdef MOTOR_CONTROLLER / LASER_CONTROLLER / LED_CONTROLLER, and the
-// bridge intentionally has none of those (would drag in FocusMotor, the
-// LedController, etc.).
+// JoystickUsbHost::getQueue() and writes the SDOs of canopen/SdoEmit.h.
 #include "JoystickRouter.h"
 
 #ifdef JOYSTICK_USBHOST_PROVIDER
@@ -29,6 +20,7 @@
 #include "PinConfig.h"
 #include "../canopen/CANopenModule.h"
 #include "../canopen/RoutingTable.h"
+#include "../canopen/SdoEmit.h"
 #include "../../JsonKeys.h"
 #include "../canopen/UC2_OD_Indices.h"
 #include "../motor/MotorTypes.h"
@@ -45,45 +37,6 @@ constexpr float kMaxSpeed      = 5000.0f;
 // Speed delta below which we don't re-issue a motor SDO burst. Keeps the
 // bus quiet while the operator hovers the stick.
 constexpr int kSpeedHysteresis = 50;
-
-// "Send and forget": short SDO timeout so an unresponsive slave doesn't
-// stall the 100 Hz router task. A healthy expedited SDO completes in 1–3
-// CAN frames (<5 ms at 500 kbit/s); 40 ms is generous for retries while
-// keeping a 6-frame dead-node burst under one tick period.
-constexpr uint32_t kSdoTimeoutMs = 40;
-
-// After this many consecutive failed SDOs to the same node, suppress
-// further writes for kDeadNodeBackoffMs to keep the bus / task free.
-constexpr uint8_t  kDeadNodeFailThreshold = 2;
-constexpr uint32_t kDeadNodeBackoffMs     = 2000;
-
-struct NodeHealth {
-    uint8_t  nodeId   = 0;
-    uint8_t  fails    = 0;
-    uint32_t silentUntilMs = 0;
-};
-NodeHealth s_health[8];
-
-static NodeHealth* healthSlot(uint8_t nodeId) {
-    for (auto& h : s_health) if (h.nodeId == nodeId) return &h;
-    for (auto& h : s_health) if (h.nodeId == 0)      { h.nodeId = nodeId; return &h; }
-    return &s_health[0];
-}
-
-static inline bool nodeMuted(uint8_t nodeId) {
-    NodeHealth* h = healthSlot(nodeId);
-    return millis() < h->silentUntilMs;
-}
-
-static inline void noteSdo(uint8_t nodeId, bool ok) {
-    NodeHealth* h = healthSlot(nodeId);
-    if (ok) { h->fails = 0; h->silentUntilMs = 0; return; }
-    if (++h->fails >= kDeadNodeFailThreshold) {
-        h->silentUntilMs = millis() + kDeadNodeBackoffMs;
-        ESP_LOGW(TAG, "node 0x%02X muted for %u ms (SDO timeouts)",
-                 nodeId, (unsigned)kDeadNodeBackoffMs);
-    }
-}
 
 struct AxisRuntime {
     bool    running    = false;
@@ -137,30 +90,6 @@ bool     s_laserOn        = false;
 uint16_t s_laserIntensity = 32768; // mid-scale by default
 uint8_t  s_ledPattern     = 0;
 
-// Issue the 6-frame REMOTE motor command. Mirrors DeviceRouter.cpp:285-315.
-// Uses short SDO timeouts + dead-node suppression so a missing slave can't
-// stall the router task.
-static void emitMotorRemote(uint8_t nodeId, uint8_t subAxis,
-                            int32_t pos, int32_t speed, uint32_t accel,
-                            bool isAbs, bool isForever, bool isStop)
-{
-    if (nodeMuted(nodeId)) return;
-    const uint8_t sub = subAxis + 1;
-    bool ok = true;
-    ok &= CANopenModule::writeSDO_i32(nodeId, UC2_OD::MOTOR_TARGET_POSITION, sub, pos, kSdoTimeoutMs);
-    // Preserve sign: slave decodes MOTOR_SPEED as signed (matches DeviceRouter.cpp:293).
-    ok &= CANopenModule::writeSDO_u32(nodeId, UC2_OD::MOTOR_SPEED, sub, (uint32_t)speed, kSdoTimeoutMs);
-    if (accel > 0)
-        ok &= CANopenModule::writeSDO_u32(nodeId, UC2_OD::MOTOR_ACCELERATION, sub, accel, kSdoTimeoutMs);
-    ok &= CANopenModule::writeSDO_u8(nodeId, UC2_OD::MOTOR_IS_ABSOLUTE, sub, isAbs ? 1 : 0, kSdoTimeoutMs);
-    ok &= CANopenModule::writeSDO_u8(nodeId, UC2_OD::MOTOR_IS_FOREVER, sub, isForever ? 1 : 0, kSdoTimeoutMs);
-    const uint8_t cmdWord = isStop
-        ? (uint8_t)(1u << (subAxis + 4))
-        : (uint8_t)(1u << subAxis);
-    ok &= CANopenModule::writeSDO_u8(nodeId, UC2_OD::MOTOR_COMMAND_WORD, 0x00, cmdWord, kSdoTimeoutMs);
-    noteSdo(nodeId, ok);
-}
-
 static void stopAxis(int ax)
 {
     const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::MOTOR, (uint8_t)ax);
@@ -168,8 +97,8 @@ static void stopAxis(int ax)
         s_axis[ax].running = false;
         return;
     }
-    emitMotorRemote(route->nodeId, route->subAxis,
-                    /*pos*/0, /*speed*/0, /*accel*/0,
+    SdoEmit::motor(route->nodeId, route->subAxis,
+                   /*pos*/0, /*speed*/0, /*accel*/0,
                     /*isAbs*/false, /*isForever*/false, /*isStop*/true);
     s_axis[ax].running   = false;
     s_axis[ax].lastSpeed = 0;
@@ -186,8 +115,8 @@ static void startAxis(int ax, int speed)
         return; // ignore micro-jitter
     }
 
-    emitMotorRemote(route->nodeId, route->subAxis,
-                    /*pos*/0, /*speed*/speed,
+    SdoEmit::motor(route->nodeId, route->subAxis,
+                   /*pos*/0, /*speed*/speed,
                     /*accel*/(uint32_t)MAX_ACCELERATION_A,
                     /*isAbs*/false, /*isForever*/true, /*isStop*/false);
     s_axis[ax].running   = true;
@@ -198,8 +127,8 @@ static void singleStep(int ax, int32_t position)
 {
     const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::MOTOR, (uint8_t)ax);
     if (!route || route->where != UC2::RouteEntry::REMOTE) return;
-    emitMotorRemote(route->nodeId, route->subAxis,
-                    position, /*speed*/20000,
+    SdoEmit::motor(route->nodeId, route->subAxis,
+                   position, /*speed*/20000,
                     /*accel*/(uint32_t)MAX_ACCELERATION_A,
                     /*isAbs*/false, /*isForever*/false, /*isStop*/false);
 }
@@ -227,12 +156,7 @@ static void emitLaserRemote(uint16_t pwmVal)
 {
     const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::LASER, 0);
     if (!route || route->where != UC2::RouteEntry::REMOTE) return;
-    if (nodeMuted(route->nodeId)) return;
-    bool ok = CANopenModule::writeSDO_u16(route->nodeId,
-                                 UC2_OD::LASER_PWM_VALUE,
-                                 (uint8_t)(route->subAxis + 1), pwmVal,
-                                 kSdoTimeoutMs);
-    noteSdo(route->nodeId, ok);
+    const bool ok = SdoEmit::laser(route->nodeId, route->subAxis, pwmVal);
     ESP_LOGI(TAG, "laser -> node 0x%02X = %u (%s)", route->nodeId, pwmVal, ok?"ok":"fail");
 }
 
@@ -240,12 +164,12 @@ static void emitLedPattern(uint8_t patternId)
 {
     const auto* route = UC2::RoutingTable::find(UC2::RouteEntry::LED, 0);
     if (!route || route->where != UC2::RouteEntry::REMOTE) return;
-    if (nodeMuted(route->nodeId)) return;
+    if (SdoEmit::nodeMuted(route->nodeId)) return;
     bool ok = true;
-    ok &= CANopenModule::writeSDO_u8(route->nodeId, UC2_OD::LED_ARRAY_MODE, 0, 1, kSdoTimeoutMs);
-    ok &= CANopenModule::writeSDO_u8(route->nodeId, UC2_OD::LED_BRIGHTNESS, 0, 128, kSdoTimeoutMs);
-    ok &= CANopenModule::writeSDO_u8(route->nodeId, UC2_OD::LED_PATTERN_ID, 0, patternId, kSdoTimeoutMs);
-    noteSdo(route->nodeId, ok);
+    ok &= CANopenModule::writeSDO_u8(route->nodeId, UC2_OD::LED_ARRAY_MODE, 0, 1, SdoEmit::kSdoTimeoutMs);
+    ok &= CANopenModule::writeSDO_u8(route->nodeId, UC2_OD::LED_BRIGHTNESS, 0, 128, SdoEmit::kSdoTimeoutMs);
+    ok &= CANopenModule::writeSDO_u8(route->nodeId, UC2_OD::LED_PATTERN_ID, 0, patternId, SdoEmit::kSdoTimeoutMs);
+    SdoEmit::noteSdo(route->nodeId, ok);
     ESP_LOGI(TAG, "led pattern -> %u (%s)", patternId, ok?"ok":"fail");
 }
 

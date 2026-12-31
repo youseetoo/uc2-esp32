@@ -2,8 +2,8 @@
 // commands (dial, PS4 bridge, PTZ bridge). Header-only; the dead-node muting
 // state is per translation unit, which is what each originator wants anyway.
 //
-// Frame sequences mirror DeviceRouter::handleMotorAct / handleLaserAct so a
-// slave can't tell whether the master or a bridge sent the command.
+// A motor command carries no id (OD 0x200F), so the master sees in the report of
+// the axis that somebody else has moved it (motor/MotionReport.h).
 #pragma once
 #ifdef CAN_CONTROLLER_CANOPEN
 
@@ -46,7 +46,7 @@ namespace SdoEmit
         }
     }
 
-    // 6-frame REMOTE motor command (OD 0x2000.. + command word 0x2006).
+    // The values (OD 0x2000..), then the command word (0x2003).
     static inline bool motor(uint8_t nodeId, uint8_t subAxis,
                              int32_t pos, int32_t speed, uint32_t accel,
                              bool isAbs, bool isForever, bool isStop)

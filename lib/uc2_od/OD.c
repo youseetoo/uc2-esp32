@@ -83,11 +83,11 @@ OD_ATTR_PERSIST_COMM OD_PERSIST_COMM_t OD_PERSIST_COMM = {
     /* RPDO mapping: each RPDO maps the incoming TPDO payload into a different
      * OD sub-index so 4 slaves can coexist without overwriting each other.
      * Layout matches slave TPDO1: i32 pos (0x2001 sub N) + u8 status (0x2004 sub N)
-     * + u8 homing status (0x2016 sub N). */
-    .x1600_RPDOMappingParameter = { .n=3, .o1=0x20010120, .o2=0x20040108, .o3=0x20160108,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
-    .x1601_RPDOMappingParameter = { .n=3, .o1=0x20010220, .o2=0x20040208, .o3=0x20160208,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
-    .x1602_RPDOMappingParameter = { .n=3, .o1=0x20010320, .o2=0x20040308, .o3=0x20160308,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
-    .x1603_RPDOMappingParameter = { .n=3, .o1=0x20010420, .o2=0x20040408, .o3=0x20160408,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
+     * + u8 id of the command it belongs to (0x2017 sub N). */
+    .x1600_RPDOMappingParameter = { .n=3, .o1=0x20010120, .o2=0x20040108, .o3=0x20170108,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
+    .x1601_RPDOMappingParameter = { .n=3, .o1=0x20010220, .o2=0x20040208, .o3=0x20170208,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
+    .x1602_RPDOMappingParameter = { .n=3, .o1=0x20010320, .o2=0x20040308, .o3=0x20170308,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
+    .x1603_RPDOMappingParameter = { .n=3, .o1=0x20010420, .o2=0x20040408, .o3=0x20170408,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
     /* TPDO comm params (1800..1803)
      * TPDO1 (0x1800): motor state push — event-driven (type 254).
      * COB-ID uses dynamic node-id: bit 30 set = stack adds node-id at init.
@@ -140,10 +140,10 @@ OD_ATTR_PERSIST_COMM OD_PERSIST_COMM_t OD_PERSIST_COMM = {
         .SYNCStartValue = 0x00
     },
     /* TPDO mapping: TPDO1 carries motor actual position (i32) + status word (u8)
-     * + homing status (u8: 0=idle,1=homing,2=done,3=timeout).
+     * + id of the command the status belongs to (u8). Status bits: motor/MotionReport.h.
      * Slave writes all 4 sub-indices identically (single-motor slave); the master's
      * RPDOs pick the correct sub-index per slot.  Total payload = 6 bytes. */
-    .x1A00_TPDOMappingParameter = { .n=3, .o1=0x20010120, .o2=0x20040108, .o3=0x20160108,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
+    .x1A00_TPDOMappingParameter = { .n=3, .o1=0x20010120, .o2=0x20040108, .o3=0x20170108,.o4=0,.o5=0,.o6=0,.o7=0,.o8=0 },
     /* TPDO2 (used by GPIO slave): 4x digital input u8 + 2x analog input u16.
      * Layout in 8 byte payload:
      *   byte 0 = x2300 sub 1 (digital in 1, e.g. E-stop)
@@ -234,14 +234,15 @@ typedef struct {
     OD_obj_array_t  o_200C_motor_sync_position;
     OD_obj_array_t  o_200D_motor_sync_count;
     OD_obj_array_t  o_200E_motor_sync_latch_enable;
-    /* UC2 homing (0x2010-0x2015) */
+    OD_obj_array_t  o_200F_motor_command_id;
+    /* UC2 homing (0x2010-0x2015), id of the reported command (0x2017) */
     OD_obj_array_t  o_2010_homing_command;
     OD_obj_array_t  o_2011_homing_speed;
     OD_obj_array_t  o_2012_homing_direction;
     OD_obj_array_t  o_2013_homing_timeout;
     OD_obj_array_t  o_2014_homing_endstop_release;
     OD_obj_array_t  o_2015_homing_endstop_polarity;
-    OD_obj_array_t  o_2016_homing_status;
+    OD_obj_array_t  o_2017_motor_reported_id;
     /* UC2 TMC (0x2020-0x2027) */
     OD_obj_array_t  o_2020_tmc_microsteps;
     OD_obj_array_t  o_2021_tmc_rms_current;
@@ -328,7 +329,7 @@ typedef struct {
     OD_obj_var_t    o_260F_galvo_camera_trigger_mode;
     OD_obj_var_t    o_2610_galvo_points_data;
     OD_obj_array_t  o_2611_galvo_circle;
-    /* UC2 system (0x2500-0x250A) */
+    /* UC2 system (0x2500-0x250B) */
     OD_obj_var_t    o_2500_firmware_version_string;
     OD_obj_var_t    o_2501_board_name;
     OD_obj_var_t    o_2503_uptime_seconds;
@@ -338,6 +339,7 @@ typedef struct {
     OD_obj_var_t    o_2508_build_timestamp;
     OD_obj_var_t    o_2509_mac_address;
     OD_obj_var_t    o_250A_commanded_node_id;
+    OD_obj_var_t    o_250B_protocol;
     /* UC2 LED panel display (0x2A00-0x2A01) */
     OD_obj_var_t    o_2A00_display_json;
     OD_obj_var_t    o_2A01_display_state;
@@ -612,6 +614,8 @@ static CO_PROGMEM ODObjs_t ODObjs = {
     .o_200C_motor_sync_position     = _ARR4_I32(x200C_motor_sync_position,     ODA_SDO_R | ODA_TPDO),
     .o_200D_motor_sync_count        = _ARR4_U16(x200D_motor_sync_count,        ODA_SDO_R | ODA_TPDO),
     .o_200E_motor_sync_latch_enable = _ARR4_U8 (x200E_motor_sync_latch_enable, ODA_SDO_RW),
+    /* id of the motor or homing command that follows; the node takes and clears it */
+    .o_200F_motor_command_id        = _ARR4_U8 (x200F_motor_command_id,        ODA_SDO_RW),
     /* -----------------------------------------------------------------------
      * UC2 homing (0x2010-0x2015)
      * ----------------------------------------------------------------------- */
@@ -621,9 +625,9 @@ static CO_PROGMEM ODObjs_t ODObjs = {
     .o_2013_homing_timeout          = _ARR4_U32(x2013_homing_timeout,         ODA_SDO_RW | ODA_RPDO),
     .o_2014_homing_endstop_release  = _ARR4_I32(x2014_homing_endstop_release, ODA_SDO_RW | ODA_RPDO),
     .o_2015_homing_endstop_polarity = _ARR4_U8(x2015_homing_endstop_polarity, ODA_SDO_RW | ODA_RPDO),
-    /* Homing status: slave-pushed (TPDO) and master-received (RPDO) — same dual
-     * mappability as the motor status word 0x2004 (ODA_TRPDO). */
-    .o_2016_homing_status           = _ARR4_U8(x2016_homing_status,           ODA_SDO_RW | ODA_TRPDO),
+    /* Id of the command the status word 0x2004 belongs to: slave-pushed (TPDO) and
+     * master-received (RPDO), like the status word itself (ODA_TRPDO). */
+    .o_2017_motor_reported_id       = _ARR4_U8(x2017_motor_reported_id,       ODA_SDO_RW | ODA_TRPDO),
     /* -----------------------------------------------------------------------
      * UC2 TMC (0x2020-0x2027)
      * ----------------------------------------------------------------------- */
@@ -947,6 +951,11 @@ static CO_PROGMEM ODObjs_t ODObjs = {
         .attribute = ODA_SDO_RW,
         .dataLength = 1
     },
+    .o_250B_protocol = {
+        .dataOrig = &OD_RAM.x250B_protocol,
+        .attribute = ODA_SDO_R,
+        .dataLength = 1
+    },
     /* -----------------------------------------------------------------------
      * UC2 LED panel display (0x2A00-0x2A01), node 32. The master writes the display
      * object as JSON text to 0x2A00 (DOMAIN, at most 1000 bytes; the panel node's
@@ -1053,6 +1062,7 @@ static OD_ATTR_OD OD_entry_t ODList[] = {
     {0x200C, 0x05, ODT_ARR, &ODObjs.o_200C_motor_sync_position,         NULL},
     {0x200D, 0x05, ODT_ARR, &ODObjs.o_200D_motor_sync_count,            NULL},
     {0x200E, 0x05, ODT_ARR, &ODObjs.o_200E_motor_sync_latch_enable,     NULL},
+    {0x200F, 0x05, ODT_ARR, &ODObjs.o_200F_motor_command_id,            NULL},
     /* UC2 homing */
     {0x2010, 0x05, ODT_ARR, &ODObjs.o_2010_homing_command,             NULL},
     {0x2011, 0x05, ODT_ARR, &ODObjs.o_2011_homing_speed,               NULL},
@@ -1060,7 +1070,7 @@ static OD_ATTR_OD OD_entry_t ODList[] = {
     {0x2013, 0x05, ODT_ARR, &ODObjs.o_2013_homing_timeout,             NULL},
     {0x2014, 0x05, ODT_ARR, &ODObjs.o_2014_homing_endstop_release,     NULL},
     {0x2015, 0x05, ODT_ARR, &ODObjs.o_2015_homing_endstop_polarity,    NULL},
-    {0x2016, 0x05, ODT_ARR, &ODObjs.o_2016_homing_status,              NULL},
+    {0x2017, 0x05, ODT_ARR, &ODObjs.o_2017_motor_reported_id,          NULL},
     /* UC2 TMC */
     {0x2020, 0x05, ODT_ARR, &ODObjs.o_2020_tmc_microsteps,              NULL},
     {0x2021, 0x05, ODT_ARR, &ODObjs.o_2021_tmc_rms_current,            NULL},
@@ -1138,6 +1148,7 @@ static OD_ATTR_OD OD_entry_t ODList[] = {
     {0x2508, 0x01, ODT_VAR, &ODObjs.o_2508_build_timestamp,            NULL},
     {0x2509, 0x01, ODT_VAR, &ODObjs.o_2509_mac_address,                NULL},
     {0x250A, 0x01, ODT_VAR, &ODObjs.o_250A_commanded_node_id,          NULL},
+    {0x250B, 0x01, ODT_VAR, &ODObjs.o_250B_protocol,                   NULL},
     /* UC2 galvo */
     {0x2600, 0x03, ODT_ARR, &ODObjs.o_2600_galvo_target_position,      NULL},
     {0x2601, 0x03, ODT_ARR, &ODObjs.o_2601_galvo_actual_position,      NULL},

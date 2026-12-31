@@ -47,9 +47,8 @@ masters `UC2_canopen_master*` and `UC2_canopen_standalone_v4*`, which only forwa
 - Defaults (`ScanConfig()` in HighSpeedScannerCore.h, "the FLIM raster validated on the bench"):
   256 x 256, 500..3500 (12-bit), pre 64, fly 256, 25 us per sample, settle 128, overscan 32,
   trigger on, run until stopped.
-- Replies: local `act` returns `{"success":bool,"message"|"error":...}` without qid (only
-  `GalvoController::get` echoes qid); the master's REMOTE path returns `{"return":0|1,"qid":q}`
-  (+ `point_count`). `/galvo_get` local reports status and config including `dac`/`dac_bits`.
+- Replies: `"ok":1`, or refused with a `message` (`bad_request`; on the master `unreachable` when the
+  node did not take a value). `/galvo_get` local reports status and config including `dac`/`dac_bits`.
 
 ## Master -> slave mapping (`DeviceRouter::handleGalvoAct`, REMOTE route)
 Checked in this order; the first match returns.

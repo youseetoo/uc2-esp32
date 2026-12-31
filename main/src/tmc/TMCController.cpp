@@ -1,4 +1,6 @@
 #include "TMCController.h"
+#include "../config/RuntimeConfig.h"
+#include "../serial/Reply.h"
 
 
 using namespace FocusMotor;
@@ -378,11 +380,10 @@ namespace TMCController
     cJSON *get(cJSON *jsonDocument)
     {
         // {"task":"/tmc_get", "axis":3}
-        int idx = driverIndex(cJsonTool::getJsonInt(jsonDocument, "axis"));
+        const int axis = cJsonTool::getJsonInt(jsonDocument, "axis");
+        int idx = driverIndex(axis);
         if (drivers[idx] == nullptr)
-        {
-            return jsonDocument;
-        }
+            return Reply::refuse(Reply::BAD_REQUEST, "no driver for axis %d on this board; ask at the USB port of the board that has the motor", axis);
 #ifdef TMC_CONTROLLER
         TMC2209Stepper &driver = *drivers[idx];
         UartLock lock;
@@ -456,7 +457,7 @@ namespace TMCController
         TMC2209Stepper &driver = *drivers[0];
         UartLock lock;
         // Determine if this board drives the Z axis (needs more current)
-        bool isZAxis = (pinConfig.CAN_ID_CURRENT == pinConfig.CAN_ID_MOT_Z);
+        bool isZAxis = (runtimeConfig.canNodeId == pinConfig.CAN_ID_MOT_Z);
         if (isZAxis){
             driver.rms_current(current*1.5); // we double the current for the Z axis as it needs more power
         }
@@ -491,7 +492,7 @@ namespace TMCController
         getData()[mStepper]->speed = speed;
         getData()[mStepper]->isEnable = 1;
         getData()[mStepper]->isaccelerated = 0;
-        FocusMotor::startStepper(mStepper, 0);
+        FocusMotor::startStepper(mStepper);
         delay(200);
 
         int START_SGTHRS = 0;
@@ -505,8 +506,7 @@ namespace TMCController
             esp_task_wdt_reset(); // Reset (feed) the watchdog timer
             // Set the StallGuard threshold
             driver.SGTHRS(sgthrs);
-            Serial.print("Testing SGTHRS: ");
-            Serial.println(sgthrs);
+            log_i("Testing SGTHRS: %d", (int)sgthrs);
 
             // Check for obstacle detection by monitoring the DIAG pin
             if (digitalRead(pinConfig.tmc_pin_diag) == LOW)
@@ -527,13 +527,12 @@ namespace TMCController
 
         if (!obstacleDetected)
         {
-            Serial.println("Obstacle not detected within threshold range.");
+            log_i("Obstacle not detected within threshold range.");
             // Optionally: Reverse direction or take other actions
         }
         else
         {
-            Serial.print("Optimal SGTHRS found: ");
-            Serial.println(sgthrs);
+            log_i("Optimal SGTHRS found: %d", (int)sgthrs);
         }
         FocusMotor::stopStepper(mStepper);
 #endif

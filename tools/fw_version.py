@@ -9,18 +9,20 @@
 # Also UC2_FW_IMAGE: the image file this build becomes on the firmware server
 # (esp32_<env>[_mot<axis>].bin), reported as "identifier_image" / OD 0x2501
 # ("fwImage"), so ImSwitch updates each board with the image it was built as.
-# CI passes the exact name; locally it is derived from the env and CAN_AXIS_ID.
+#
+# The CAN motor image is built once per axis: UC2_CAN_AXIS=A|X|Y|Z in the environment gives it
+# that axis' node id as default (UC2_FW_NODE_ID) and the suffix _mot<axis>. Only the files that
+# include this header recompile for the next axis.
 #
 # CI sets UC2_FW_VERSION (.github/workflows/build-frame.yaml). Local builds
 # derive the same format from git: the exact v* tag when HEAD is tagged,
-# otherwise `git describe` + "-t<author time, UTC>", plus "-dirty" when tracked
+# otherwise `git describe` + "-t<commit time, UTC>", plus "-dirty" when tracked
 # files have uncommitted changes.
 #
 # The header is only rewritten when a string changes, so only the two files
 # that include it recompile.
 import json
 import os
-import re
 import subprocess
 from datetime import datetime, timezone
 
@@ -43,7 +45,7 @@ def git_version():
     try:
         version = _git("describe", "--tags", "--match", "v*", "--abbrev=7", "--always", "HEAD")
         if version != tag:
-            ts = int(_git("show", "-s", "--format=%at", "HEAD"))  # author time, like CI's %ad
+            ts = int(_git("show", "-s", "--format=%ct", "HEAD"))  # commit time, like CI's %cd
             version += datetime.fromtimestamp(ts, timezone.utc).strftime("-t%Y%m%d%H%M%S")
         if subprocess.call(["git", "diff", "--quiet", "HEAD"], cwd=PROJECT_DIR) != 0:
             version += "-dirty"
@@ -52,17 +54,13 @@ def git_version():
         return "unknown"
 
 
-def image_name():
-    # Same naming as build-frame.yaml: CAN motor slaves are built once per axis
-    # via -DCAN_AXIS_ID=CAN_ID_MOT_<X> and published as ..._mot<X>.bin
-    flags = " ".join(map(str, env.get("BUILD_FLAGS", []))) + " " + os.environ.get(
-        "PLATFORMIO_BUILD_FLAGS", "")
-    axis = re.search(r"CAN_AXIS_ID=CAN_ID_MOT_([XYZA])\b", flags)
-    return f"esp32_{env.subst('$PIOENV')}{'_mot' + axis.group(1) if axis else ''}.bin"
+# Node ids of the motor axes: CAN_ID_MOT_* in main/PinConfigDefault.h
+AXIS_NODES = {"A": 10, "X": 11, "Y": 12, "Z": 13}
 
-
+pio_env = env.subst("$PIOENV")
+axis = os.environ.get("UC2_CAN_AXIS", "").strip() if "canopen_slave_motor" in pio_env else ""
 version = os.environ.get("UC2_FW_VERSION", "").strip() or git_version()
-image = os.environ.get("UC2_FW_IMAGE", "").strip() or image_name()
+image = f"esp32_{pio_env}{'_mot' + axis if axis else ''}.bin"
 print(f"UC2 firmware version: {version} ({image})")
 
 header = os.path.join(PROJECT_DIR, "main", "uc2_fw_version.h")
@@ -71,6 +69,7 @@ content = (
     "#pragma once\n"
     f"#define UC2_FW_VERSION {json.dumps(version)}\n"
     f"#define UC2_FW_IMAGE {json.dumps(image)}\n"
+    + (f"#define UC2_FW_NODE_ID {AXIS_NODES[axis]}\n" if axis else "")
 )
 try:
     with open(header) as f:

@@ -1,3 +1,6 @@
+> Older than serial protocol 3: the forms of the requests and replies here are out of date, see
+> [SERIAL_PROTOCOL.md](SERIAL_PROTOCOL.md).
+
 # UC2 ESP32 Serial API Documentation
 
 This document provides comprehensive documentation for the UC2 ESP32 serial communication API, focusing on encoder-based precision motion control.

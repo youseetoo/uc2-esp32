@@ -2,9 +2,8 @@
 #include "LaserController.h"
 #include "cJsonTool.h"
 #include "JsonKeys.h"
-#include "../state/State.h"
+#include "../serial/Reply.h"
 #include "../serial/SerialProcess.h"
-#include "../qid/QidRegistry.h"
 #include "../canopen/DeviceRouter.h"
 #include "LaserStrobe.h"
 #ifdef I2C_LASER
@@ -12,10 +11,6 @@
 #endif
 namespace LaserController
 {
-	// Flags to track pending laser value updates that need to be sent
-	static bool laserValuePending[MAX_LASERS] = {false, false, false, false, false};
-	static int pendingQid[MAX_LASERS] = {0, 0, 0, 0, 0};
-
 	// Helper function to get laser pin by ID
 	int getLaserPin(int LASERid)
 	{
@@ -83,14 +78,12 @@ namespace LaserController
 	}
 
 	// Custom function accessible by the API
-	int act(cJSON *ob)
+	cJSON *act(cJSON *ob)
 	{
 		// JSON String
 		// {"task":"/laser_act", "LASERid":1, "LASERval":1000}, "LASERdespeckle":0, "LASERdespecklePeriod":0}
 		// {"task":"/laser_act", "LASERid":2, "LASERval":1000}
 		// {"task":"/laser_act", "LASERid":2, "LASERval":10000}
-		State::setBusy(true);
-		int qid = cJsonTool::getJsonInt(ob, "qid");
 		cJSON *setPWMFreq = cJSON_GetObjectItemCaseSensitive(ob, "LASERFreq");
 		cJSON *setPWMRes = cJSON_GetObjectItemCaseSensitive(ob, "LASERRes");
 		bool hasLASERval = cJSON_HasObjectItem(ob, "LASERval"); // check if ob contains the key "LASERval"
@@ -112,11 +105,7 @@ namespace LaserController
 
 		// Validate LASERid
 		if (LASERid < 0 || LASERid >= MAX_LASERS)
-		{
-			log_w("Invalid LASERid: %d", LASERid);
-			State::setBusy(false);
-			return 0;
-		}
+			return Reply::refuse(Reply::BAD_REQUEST, "no laser %d", LASERid);
 
 		int laserPin = getLaserPin(LASERid);
 		int pwmChannel = getPWMChannel(LASERid);
@@ -125,11 +114,7 @@ namespace LaserController
 // Skip this check for I2C laser boards
 #if !defined(I2C_LASER)
 		if (laserPin < 0)
-		{
-			log_w("Laser pin not configured for LASERid %d", LASERid);
-			State::setBusy(false);
-			return 0;
-		}
+			return Reply::refuse(Reply::BAD_REQUEST, "laser %d has no pin on this board", LASERid);
 #endif
 
 		/*
@@ -171,27 +156,10 @@ namespace LaserController
 			else
 			{
 				// Normal laser mode - use overloaded setLaserVal with despeckle parameters
-				setLaserVal(LASERid, LASERval, LASERdespeckle, LASERdespecklePeriod, qid);
+				setLaserVal(LASERid, LASERval, LASERdespeckle, LASERdespecklePeriod);
 			}
-
-			log_i("LASERid %i, LASERval %i", LASERid, LASERval);
-			// Laser is synchronous: register and immediately report done
-			if (qid > 0)
-			{
-				QidRegistry::registerQid(qid, 1);
-				QidRegistry::reportActionDone(qid);
-			}
-			State::setBusy(false);
-			return qid;
 		}
-
-		// No LASERval provided - still report QID done if set
-		if (qid > 0)
-		{
-			QidRegistry::registerQid(qid, 1);
-			QidRegistry::reportActionDone(qid);
-		}
-		return qid;
+		return Reply::ok();
 	}
 
 	void applyLaserValue(const LaserData &laserData)
@@ -220,16 +188,16 @@ namespace LaserController
 #endif
 	}
 
-	bool setLaserVal(int LASERid, int LASERval, int qid)
+	bool setLaserVal(int LASERid, int LASERval)
 	{
 		// Use current despeckle values from arrays
-		return setLaserVal(LASERid, LASERval, LASER_despeckle_arr[LASERid], LASER_despeckle_period_arr[LASERid], qid);
+		return setLaserVal(LASERid, LASERval, LASER_despeckle_arr[LASERid], LASER_despeckle_period_arr[LASERid]);
 	}
 
-	bool setLaserVal(int LASERid, int LASERval, int LASERdespeckle, int LASERdespecklePeriod, int qid)
+	bool setLaserVal(int LASERid, int LASERval, int LASERdespeckle, int LASERdespecklePeriod)
 	{
-		log_i("Setting Laser Value: LASERid %i, LASERval %i, despeckle %i, period %i, qid %i",
-			  LASERid, LASERval, LASERdespeckle, LASERdespecklePeriod, qid);
+		log_i("Setting Laser Value: LASERid %i, LASERval %i, despeckle %i, period %i",
+			  LASERid, LASERval, LASERdespeckle, LASERdespecklePeriod);
 
 		// Validate LASERid
 		if (LASERid < 0 || LASERid >= MAX_LASERS)
@@ -237,9 +205,6 @@ namespace LaserController
 			log_w("Invalid LASERid: %d", LASERid);
 			return false;
 		}
-
-		// Store qid for this laser
-		pendingQid[LASERid] = qid;
 
 		// Update arrays with new values
 		LASER_val_arr[LASERid] = LASERval;
@@ -259,7 +224,6 @@ namespace LaserController
 		if (LaserStrobe::isStrobing(LASERid))
 		{
 			log_w("LASERid %i is strobing: PWM %i stored, applied when the strobe ends", LASERid, LASERval);
-			laserValuePending[LASERid] = true;
 			return true;
 		}
 
@@ -267,9 +231,6 @@ namespace LaserController
 		setPWM(LASERval, pwmChannel);
 
 		log_i("LASERid %i, LASERval %i", LASERid, LASERval);
-
-		// Set flag to send update in next loop cycle
-		laserValuePending[LASERid] = true;
 		return true;
 	}
 
@@ -287,63 +248,26 @@ namespace LaserController
 		return laserVal;
 	}
 
-	void sendLaserValue(int LASERid, int qid)
+	// The host did not ask for what a button of the gamepad does, so it is told.
+	static void tellHost(int LASERid, int LASERval)
 	{
-		// Send laser value update similar to sendMotorPos pattern
-		// JSON format: {"laser": {"LASERid": X, "LASERval": Y}, "qid": Z}
+		cJSON *laser = cJSON_CreateObject();
+		cJSON_AddNumberToObject(laser, "LASERid", LASERid);
+		cJSON_AddNumberToObject(laser, "LASERval", LASERval);
+		SerialProcess::event("laser", laser);
+	}
 
-		log_i("Sending laser value update: LASERid %i, LASERval %i, qid %i",
-			  LASERid, getLaserVal(LASERid), qid);
-
-		cJSON *root = cJSON_CreateObject();
-		if (root == NULL)
-		{
-			log_e("Failed to create JSON object for laser update");
-			return;
-		}
-
-		cJSON *laserObj = cJSON_CreateObject();
-		if (laserObj == NULL)
-		{
-			cJSON_Delete(root);
-			log_e("Failed to create laser object");
-			return;
-		}
-
-		cJSON_AddItemToObject(root, "laser", laserObj);
-		cJSON_AddNumberToObject(laserObj, "LASERid", LASERid);
-		cJSON_AddNumberToObject(laserObj, "LASERval", getLaserVal(LASERid));
-		cJSON_AddNumberToObject(laserObj, "isDone", true); // Laser is immediately done after setting
-
-		if (qid != 0)
-		{
-			cJSON_AddNumberToObject(root, "qid", qid);
-		}
-
-
-		// Serialize to string BEFORE deleting the cJSON object
-		char *jsonString = cJSON_PrintUnformatted(root);
-
-		// Check if serialization was successful
-		if (jsonString == NULL)
-		{
-			log_e("Failed to serialize laser value JSON for LASERid %d", LASERid);
-			cJSON_Delete(root);
-			return;
-		}
-
-		// Delete cJSON object immediately after serialization
-		cJSON_Delete(root);
-		root = NULL;
-
-		// Send the pre-serialized string through the safe output queue
-		SerialProcess::safeSendJsonString(jsonString);
-
-		// Free the serialized string
-		free(jsonString);
-		jsonString = NULL;
-
-		log_d("Laser value update sent successfully for LASERid %i", LASERid);
+	// A button switches a laser, on this board or on a node of the CAN bus.
+	static void switchLaser(int LASERid, int LASERval)
+	{
+		cJSON *doc = cJSON_CreateObject();
+		cJSON_AddNumberToObject(doc, "LASERid", LASERid);
+		cJSON_AddNumberToObject(doc, "LASERval", LASERval);
+		cJSON *answer = DeviceRouter::handleLaserAct(doc);
+		if (!Reply::refused(answer))
+			tellHost(LASERid, LASERval);
+		cJSON_Delete(answer);
+		cJSON_Delete(doc);
 	}
 
 	void setupLaser(int laser_pin, int pwm_chan, int pwm_freq, int pwm_res)
@@ -494,13 +418,7 @@ namespace LaserController
 			}
 		}
 
-		cJSON* doc = cJSON_CreateObject();
-		cJSON_AddNumberToObject(doc, "LASERid", laserID);
-		cJSON_AddNumberToObject(doc, "LASERval", laserVal);
-		cJSON* resp = DeviceRouter::handleLaserAct(doc);
-		if (resp) cJSON_Delete(resp);
-		cJSON_Delete(doc);				
-		
+		switchLaser(laserID, laserVal);
 	}
 
 	// Call this from loop() to handle hold actions
@@ -542,6 +460,7 @@ namespace LaserController
 			{
 				log_i("Hold UP - incrementing Laser 1: %d -> %d", currentVal, newVal);
 				setLaserVal(1, newVal);
+				tellHost(1, newVal);
 				laser_on = (newVal > 0);
 			}
 		}
@@ -553,6 +472,7 @@ namespace LaserController
 			{
 				log_i("Hold DOWN - decrementing Laser 1: %d -> %d", currentVal, newVal);
 				setLaserVal(1, newVal);
+				tellHost(1, newVal);
 				laser_on = (newVal > 0);
 			}
 		}
@@ -564,6 +484,7 @@ namespace LaserController
 			{
 				log_i("Hold RIGHT - incrementing Laser 2: %d -> %d", currentVal, newVal);
 				setLaserVal(2, newVal);
+				tellHost(2, newVal);
 				laser2_on = (newVal > 0);
 			}
 		}
@@ -575,6 +496,7 @@ namespace LaserController
 			{
 				log_i("Hold LEFT - decrementing Laser 2: %d -> %d", currentVal, newVal);
 				setLaserVal(2, newVal);
+				tellHost(2, newVal);
 				laser2_on = (newVal > 0);
 			}
 		}
@@ -665,13 +587,15 @@ namespace LaserController
 			//          0 = LOCAL (on-board GPIO),
 			//          1 = REMOTE (forward over CAN to the CAN_ID_* node),
 			//          2 = OFF (disabled)
-			// Check for local vs remote routing through the ROUTE_LASER table (0 local, 1 remote, 2 off)
-			if (pinConfig.ROUTE_LASER[i] == 2) // OFF
+			// Check for local vs remote routing through the ROUTE_LASER table (0 local, 1 remote, 2 off).
+			// It has the ids 0 to 3, and id 4 has an entry of its own.
+			const int8_t route = i < 4 ? pinConfig.ROUTE_LASER[i] : i == 4 ? pinConfig.ROUTE_LASER_4 : 0;
+			if (route == 2) // OFF
 			{
 				log_i("LASERid %i is set to OFF in ROUTE_LASER, skipping setup", i);
 				continue;
 			}
-			else if (pinConfig.ROUTE_LASER[i] == 1) // REMOTE
+			else if (route == 1) // REMOTE
 			{
 				log_i("LASERid %i is set to REMOTE in ROUTE_LASER, skipping local setup", i);
 				continue;
@@ -704,17 +628,6 @@ namespace LaserController
 
 	void loop()
 	{
-		// Check for pending laser value updates and send them
-		for (int i = 0; i < MAX_LASERS; i++)
-		{
-			if (laserValuePending[i])
-			{
-				sendLaserValue(i, pendingQid[i]);
-				laserValuePending[i] = false; // Clear the flag after sending
-				pendingQid[i] = 0;			  // Reset qid
-			}
-		}
-
 		// Process hold actions for continuous laser adjustment
 		processHoldActions();
 
@@ -748,26 +661,7 @@ namespace LaserController
 
 			log_i("Cross pressed - Laser 4 toggle to %s", laser4ToggleState ? "MAX (10000)" : "MIN (0)");
 
-			if (laser4ToggleState)
-			{
-				// Turn Laser 4 to MAX
-				cJSON* doc = cJSON_CreateObject();
-				cJSON_AddNumberToObject(doc, "LASERid", 4);
-				cJSON_AddNumberToObject(doc, "LASERval", 10000);
-				cJSON* resp = DeviceRouter::handleLaserAct(doc);
-				if (resp) cJSON_Delete(resp);
-				cJSON_Delete(doc);
-			}
-			else
-			{
-				// Turn Laser 4 to MIN
-				cJSON* doc = cJSON_CreateObject();
-				cJSON_AddNumberToObject(doc, "LASERid", 4);
-				cJSON_AddNumberToObject(doc, "LASERval", 0);
-				cJSON* resp = DeviceRouter::handleLaserAct(doc);
-				if (resp) cJSON_Delete(resp);
-				cJSON_Delete(doc);
-			}
+			switchLaser(4, laser4ToggleState ? 10000 : 0);
 		}
 	}
 }

@@ -43,8 +43,7 @@ At 200 Hz that is 20 % of each turn. `SCAN_MODE_CIRCLE` runs its turns back to b
 | `laser_gate` | false | laser pin HIGH while circling, LOW on stop / end |
 | `trig_width_us` | 10 | marker pulse width, capped at half a sample |
 
-Reply: `success` + the circle in host units + `sample_period_us`, `turn_hz` (standalone/slave); `return` + `circle`
-(CAN master). `/galvo_get` reports `scan_mode: "CIRCLE"`, `turns_done` and `circle`.
+Reply: the circle in host units, on the galvo's own port with `sample_period_us` and `turn_hz`. `/galvo_get` reports `scan_mode: "CIRCLE"`, `turns_done` and `circle`.
 
 Do not send `laser_trigger` together with `circle`: the trigger-override branch returns before the circle is parsed.
 

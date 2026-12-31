@@ -1,3 +1,6 @@
+> Older than serial protocol 3: the forms of the requests and replies here are out of date, see
+> [SERIAL_PROTOCOL.md](SERIAL_PROTOCOL.md).
+
 erRest Api Endpoint Description
 ==============================
 

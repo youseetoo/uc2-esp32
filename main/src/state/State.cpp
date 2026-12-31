@@ -1,8 +1,15 @@
 #include <PinConfig.h>
 #include "State.h"
 #include "uc2_fw_version.h"
+#include "../canopen/OtaImage.h"
+#include "../serial/Protocol.h"
+#include "../serial/Reply.h"
+#include "../serial/SerialProcess.h"
+#include "esp_timer.h"
+#include "esp_mac.h"
 #include "esp_log.h"
 #include "../config/ConfigController.h"
+#include "../config/NVSConfig.h"
 #include "../config/RuntimeConfig.h"
 #include "Preferences.h"
 #include "cJsonTool.h"
@@ -16,6 +23,11 @@
 #ifdef DIGITAL_IN_CONTROLLER
 #include "../digitalin/DigitalInController.h"
 #endif
+
+// What this image is, at a fixed place in the .bin file: ESP-IDF links this section right behind its
+// app description. The master and ImSwitch read it there before they flash an image (OtaImage.h).
+extern const OtaImage::Tag UC2_IMAGE_TAG;
+__attribute__((section(".rodata_custom_desc"))) const OtaImage::Tag UC2_IMAGE_TAG = {UC2_FW_IMAGE, UC2_PROTOCOL};
 
 namespace State
 {
@@ -51,21 +63,24 @@ namespace State
 			setBusPower(true);
 	}
 
+	void restartSoon()
+	{
+		static esp_timer_handle_t timer = nullptr;
+		esp_timer_create_args_t args = {};
+		args.callback = [](void *) { esp_restart(); };
+		args.name = "restart";
+		if (timer == nullptr && esp_timer_create(&args, &timer) == ESP_OK)
+			esp_timer_start_once(timer, 300000);
+	}
+
 	// {"task":"/state_act", "restart":1}
-	// {"task":"/state_act", "delay":1000}
-	// {"task":"/state_act", "isBusy":1}
-	// {"task":"/state_act", "resetPreferences":1}
-	// {"task":"/state_act", "isDEBUG":0} // 0-5
+	// {"task":"/state_act", "restart":1, "busrestart":1}  // CAN boards too
+	// {"task":"/state_act", "resetPrefs":1}
 	// {"task": "/state_act", "buzzer": 1}
 	// {"task": "/state_act", "power": 1}  // CAN-bus power: 1=ON (default), 0=OFF
-	// {"task": "/state_act", "power": 0}  // start OTA update mode
-
-	// Custom function accessible by the API
-	int act(cJSON *doc)
+	// {"task": "/state_act", "ota": 1}  // start OTA update mode
+	cJSON *act(cJSON *doc)
 	{
-		// here you can do something
-		if (isDEBUG)
-			log_i("state_act_fct");
 
 		// add buzzer control here:
 		cJSON *buzzer = cJSON_GetObjectItemCaseSensitive(doc, "buzzer");
@@ -118,7 +133,7 @@ namespace State
 			#ifdef I2C_MASTER
 			i2c_master::reboot();
 			#endif
-			ESP.restart();
+			restartSoon();
 		}
 
 		cJSON *ota = cJSON_GetObjectItemCaseSensitive(doc, "ota");
@@ -126,28 +141,6 @@ namespace State
 		{
 			// {"task": "/state_act", "ota": 1}
 			startOTA();
-		}
-		// assign default values to thhe variables
-		cJSON *del = cJSON_GetObjectItemCaseSensitive(doc, "delay");
-		if (del != NULL)
-		{
-			int mdelayms = del->valueint;
-			delay(mdelayms);
-		}
-		// set debug level
-		/*
-		cJSON *debug = cJSON_GetObjectItemCaseSensitive(doc, "debug");
-		if (debug != NULL)
-		{
-			isDEBUG = debug->valueint;
-			esp_log_level_set("MessageController", (esp_log_level_t)isDEBUG);
-		}
-		*/
-		// assign default values to thhe variables
-		cJSON *BUSY = cJSON_GetObjectItemCaseSensitive(doc, "isBusy");
-		if (BUSY != NULL)
-		{
-			isBusy = BUSY->valueint;
 		}
 		cJSON *reset = cJSON_GetObjectItemCaseSensitive(doc, "resetPrefs");
 		if (reset != NULL)
@@ -158,107 +151,49 @@ namespace State
 			preferences.begin(prefNamespace, false);
 			preferences.clear();
 			preferences.end();
-			ESP.restart();
-			return true;
+			restartSoon();
 		}
-		return 1;
+		return Reply::ok();
 	}
 
-	cJSON *get(cJSON *docin)
+	// {"task":"/state_get","qid":1}: what this board is. A host reads it first and
+	// goes on only if "uc2" is its own protocol number.
+	cJSON *get(cJSON *)
 	{
-		// Custom function accessible by the API
-		// return json {"state":{...}} as qid
-		// {"task":"/state_get",  "qid":1}
-		// {"task":"/state_get", "isBusy":1}
-		// {"task":"/state_get", "heap":1}
-		// {"task":"/state_get", "power":1}  // CAN-bus power state (1=ON)
-		// {"task":"/state_get", "estop":1}  // E-stop polarity + raw level + active
-		// {"task":"/state_get", "pindef":1}  // pin definition name from PinConfig struct
-		// This returns: {"identifier_name":UC2_Feather, "identifier_id":V2.0, "identifier_date":__DATE__ __TIME__, "identifier_version":UC2_FW_VERSION, "identifier_image":UC2_FW_IMAGE, "identifier_author":BD, "IDENTIFIER_NAME":uc2-esp, "configIsSet":0, "pindef":UC2}
 		cJSON *doc = cJSON_CreateObject();
-		cJSON *st = cJSON_CreateObject();
-		cJSON_AddItemToObject(doc, "state", st);
-
-		// GET SOME PARAMETERS HERE
-		int qid = cJsonTool::getJsonInt(docin, "qid");
-		cJSON *BUSY = cJSON_GetObjectItemCaseSensitive(docin, "isBusy");
-		cJSON *HEAP = cJSON_GetObjectItemCaseSensitive(docin, "heap");
-		cJSON *POWER = cJSON_GetObjectItemCaseSensitive(docin, "power");
-		cJSON *ESTOP = cJSON_GetObjectItemCaseSensitive(docin, "estop");
-		if (BUSY != NULL)
+		cJSON_AddNumberToObject(doc, "uc2", UC2_PROTOCOL);
+		cJSON_AddStringToObject(doc, "firmware", UC2_FW_VERSION);
+		cJSON_AddStringToObject(doc, "image", UC2_IMAGE_TAG.name);
+		cJSON_AddStringToObject(doc, "board", pinConfig.pindefName);
+		cJSON_AddStringToObject(doc, "role", runtimeConfig.isMaster() ? "master" : runtimeConfig.isSlave() ? "node" : "standalone");
+		if (runtimeConfig.hasCan())
 		{
-			cJSON_AddItemToObject(st, "isBusy", cJSON_CreateNumber(((int)isBusy)));
+			// The node-id in use; it can differ from the image's own after a change over CAN
+			cJSON_AddNumberToObject(doc, "node", runtimeConfig.canNodeId);
+			cJSON_AddNumberToObject(doc, "node_default", NVSConfig::defaultNodeId());
 		}
-		else if (HEAP != NULL)
-		{
-			cJSON_AddItemToObject(st, "heap", cJSON_CreateNumber(ESP.getFreeHeap()));
-		}
-		else if (POWER != NULL)
-		{
-			// {"task":"/state_get","power":1} -> CAN-bus power state (1=ON)
-			cJSON_AddItemToObject(st, "power", cJSON_CreateNumber((int)getBusPower()));
-		}
-		else if (ESTOP != NULL)
-		{
+		uint8_t m[6] = {0};
+		esp_efuse_mac_get_default(m);
+		char mac[18];
+		snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+		cJSON_AddStringToObject(doc, "mac", mac);
+		cJSON_AddNumberToObject(doc, "uptime", (double)(esp_timer_get_time() / 1000000));
+		cJSON_AddNumberToObject(doc, "heap", ESP.getFreeHeap());
+		cJSON_AddNumberToObject(doc, "dropped", SerialProcess::droppedLines());
+		if (pinConfig.BUSPOWER_OFF_PIN >= 0)
+			cJSON_AddNumberToObject(doc, "power", getBusPower() ? 1 : 0);
 #ifdef DIGITAL_IN_CONTROLLER
-			// {"task":"/state_get","estop":1} -> E-stop diagnostics for tuning.
-			// estopRaw is the live pin level; flip estopPolarity until pressing
-			// the button makes estopActive read 1.
-			cJSON_AddItemToObject(st, "estopPolarity", cJSON_CreateNumber(DigitalInController::getEmergencyPolarity()));
-			cJSON_AddItemToObject(st, "estopRaw", cJSON_CreateNumber(DigitalInController::getEmergencyRaw()));
-			cJSON_AddItemToObject(st, "estopActive", cJSON_CreateNumber(DigitalInController::isEmergencyActive() ? 1 : 0));
-#endif
-		}
-		else
+		if (pinConfig.pinEmergencyExit >= 0)
 		{
-			cJSON_AddItemToObject(st, "identifier_name", cJSON_CreateString(identifier_name));
-			cJSON_AddItemToObject(st, "identifier_id", cJSON_CreateString(identifier_id));
-			cJSON_AddItemToObject(st, "identifier_date", cJSON_CreateString(identifier_date));
-			cJSON_AddItemToObject(st, "identifier_version", cJSON_CreateString(UC2_FW_VERSION));
-			cJSON_AddItemToObject(st, "identifier_image", cJSON_CreateString(UC2_FW_IMAGE));
-			cJSON_AddItemToObject(st, "identifier_author", cJSON_CreateString(identifier_author));
-			cJSON_AddItemToObject(st, "IDENTIFIER_NAME", cJSON_CreateString(IDENTIFIER_NAME));
-			cJSON_AddItemToObject(st, "configIsSet", cJSON_CreateNumber(config_set));
-			cJSON_AddItemToObject(st, "pindef", cJSON_CreateString(pinConfig.pindefName));
-			cJSON_AddItemToObject(st, "I2C_SLAVE", cJSON_CreateNumber(pinConfig.I2C_CONTROLLER_TYPE));
-			if (pinConfig.BUSPOWER_OFF_PIN >= 0)
-				cJSON_AddItemToObject(st, "power", cJSON_CreateNumber((int)getBusPower()));
-#ifdef DIGITAL_IN_CONTROLLER
-			if (pinConfig.pinEmergencyExit >= 0)
-			{
-				cJSON_AddItemToObject(st, "estopPolarity", cJSON_CreateNumber(DigitalInController::getEmergencyPolarity()));
-				cJSON_AddItemToObject(st, "estopRaw", cJSON_CreateNumber(DigitalInController::getEmergencyRaw()));
-				cJSON_AddItemToObject(st, "estopActive", cJSON_CreateNumber(DigitalInController::isEmergencyActive() ? 1 : 0));
-			}
-#endif
-			#ifdef CAN_CONTROLLER
-			// Report the active node-id from runtimeConfig (may differ from
-			// pinConfig.CAN_ID_CURRENT after LSS conflict resolution / NVS edits)
-			cJSON_AddItemToObject(st, "CAN_SLAVE", cJSON_CreateNumber(runtimeConfig.canNodeId));
-			cJSON_AddItemToObject(st, "CAN_SLAVE_DEFAULT", cJSON_CreateNumber(pinConfig.CAN_ID_CURRENT));
-			#endif
-			#ifdef CAN_CONTROLLER_CANOPEN
-			cJSON_AddItemToObject(st, "CAN_SLAVE", cJSON_CreateNumber(runtimeConfig.canNodeId));
-			cJSON_AddItemToObject(st, "CAN_SLAVE_DEFAULT", cJSON_CreateNumber(pinConfig.CAN_ID_CURRENT));
-			#endif
-			#ifdef GIT_COMMIT_HASH
-				cJSON_AddItemToObject(st, "git_commit", cJSON_CreateString(GIT_COMMIT_HASH));
-			#endif
-			// cJSON_AddItemToObject(st, "heap", cJSON_CreateNumber(ESP.getFreeHeap()));
+			// "raw" is the live pin level: change the polarity (/state_act "estopPolarity")
+			// until pressing the button makes "active" read 1.
+			cJSON *estop = cJSON_AddObjectToObject(doc, "estop");
+			cJSON_AddNumberToObject(estop, "active", DigitalInController::isEmergencyActive() ? 1 : 0);
+			cJSON_AddNumberToObject(estop, "polarity", DigitalInController::getEmergencyPolarity());
+			cJSON_AddNumberToObject(estop, "raw", DigitalInController::getEmergencyRaw());
 		}
-		cJSON_AddItemToObject(doc, "qid", cJSON_CreateNumber(qid));
-
+#endif
 		return doc;
-	}
-
-	void setBusy(bool busy)
-	{
-		isBusy = busy;
-	}
-
-	bool getBusy()
-	{
-		return isBusy;
 	}
 
 	void printInfo()
@@ -294,7 +229,7 @@ namespace State
 
 		// Generate SSID based on node ID or MAC address
 		#ifdef CAN_BUS_ENABLED
-		String ssid = "UC2-" + String(pinConfig.CAN_ID_CURRENT, HEX);
+		String ssid = "UC2-" + String(runtimeConfig.canNodeId, HEX);
 		ssid.toUpperCase();
 		#else
 		uint8_t mac[6];
@@ -311,7 +246,7 @@ namespace State
 		// Set up mDNS responder for local hostname resolution
 		if (!MDNS.begin("esp32"))
 		{
-			Serial.println("Error starting mDNS");
+			log_e("Error starting mDNS");
 			return;
 		}
 		log_i("mDNS responder started");
@@ -324,27 +259,13 @@ namespace State
             type = "sketch";
         else
             type = "filesystem";
-        Serial.println("Start updating " + type); });
+        log_i("Start updating %s", type.c_str()); });
 
 		ArduinoOTA.onEnd([]()
-						 { Serial.println("\nEnd"); });
-
-		ArduinoOTA.onProgress([](unsigned int progress, unsigned int total)
-							  { Serial.printf("Progress: %u%%\r", (progress / (total / 100))); });
+						 { log_i("End"); });
 
 		ArduinoOTA.onError([](ota_error_t error)
-						   {
-        Serial.printf("Error[%u]: ", error);
-        if (error == OTA_AUTH_ERROR)
-            Serial.println("Auth Failed");
-        else if (error == OTA_BEGIN_ERROR)
-            Serial.println("Begin Failed");
-        else if (error == OTA_CONNECT_ERROR)
-            Serial.println("Connect Failed");
-        else if (error == OTA_RECEIVE_ERROR)
-            Serial.println("Receive Failed");
-        else if (error == OTA_END_ERROR)
-            Serial.println("End Failed"); });
+						   { log_e("OTA error %u", (unsigned)error); });
 
 		ArduinoOTA.begin();
 		log_i("OTA server started");

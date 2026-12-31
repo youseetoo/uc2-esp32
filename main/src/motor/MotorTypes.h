@@ -13,15 +13,6 @@ struct MotorState {
 };
 #pragma pack(pop)
 
-// Dedicated QID report for CAN (kept small to fit single CAN frame)
-#pragma pack(push,1)
-struct QidReport {
-	int16_t qid = -1;
-	uint8_t state = 0; // 0=done, 1=error
-};
-#pragma pack(pop)
-
-
 #pragma pack(push,1)
 struct MotorAction
 {
@@ -77,7 +68,6 @@ struct MotorData
 	int isforever = false;
 	bool absolutePosition = false;
 	bool isStop = false;
-	int qid = -1;
 	
 	// Internal state
 	bool stopped = true;
@@ -90,8 +80,8 @@ struct MotorData
 	// Per-axis joystick speed-scaling multiplier. Runtime default is loaded
 	// from pinConfig.JOYSTICK_SPEED_MULTIPLIER[_Z] in FocusMotor::fill_data(),
 	// but can be overridden and persisted via /motor_act "speedmult" (see
-	// MotorJsonParser::parseSetJoystickSpeed). The 1.0f here is only a
-	// compile-time placeholder, always overwritten before use.
+	// MotorJsonParser). The 1.0f here is only a compile-time placeholder,
+	// always overwritten before use.
 	float joystickSpeedMultiplier = 1.0f;
 	bool isaccelerated = false;
 	bool isEnable = true;
@@ -123,14 +113,34 @@ struct MotorData
 
 
 
-// Common minimal struct
-#pragma pack(push,1)
-struct MotorDataValueUpdate {
-  uint16_t offset;   // e.g. offsetof(MotorData, isforever)
-  int32_t  value;    // We'll interpret as bool on the other side
-};
-#pragma pack(pop)
+// Homing: drive to the end switch, back off it, and call that place 0
+struct HomeParams
+{
+	int32_t timeout = 0;    // ms
+	int32_t speed = 0;      // steps/s
+	int8_t direction = -1;  // where the switch is: -1 or +1
+	int8_t polarity = -1;   // level of the pressed switch, -1 = as configured
+	int32_t offset = 0;     // steps to drive from 0 at the end
+	bool hard = false;      // square up a dual-motor axis at the mechanical stop first
 
+	// From 0 back onto the home switch and past it: homing ignores the end switches
+	bool offsetIntoSwitch() const { return direction < 0 ? offset < 0 : offset > 0; }
+};
+
+// What an axis is told to do, whoever says it: the host, a scan, the gamepad, or
+// the master over the CAN bus. FocusMotor::command() runs it.
+struct MotorCommand
+{
+	enum Kind : uint8_t { Move, Jog, Stop, Home };
+	Kind kind = Stop;
+	uint8_t id = 0;            // in the reports of this axis from now on (MotionReport.h), 0 = nobody asks
+	int32_t target = 0;        // Move: where to, in steps
+	bool relative = false;     // Move: target is a distance
+	int32_t speed = 0;         // steps/s; the sign of a jog is its direction
+	int32_t acceleration = 0;  // steps/s^2, 0 = as before
+	uint8_t closedLoop = 0xFF; // Move: AxisMode for this move only, 0xFF = the mode of the axis
+	HomeParams home;
+};
 
 
 enum Stepper

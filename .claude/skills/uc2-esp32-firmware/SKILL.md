@@ -5,9 +5,9 @@ description: Working knowledge and safety rules for the openUC2 ESP32 firmware r
 
 # uc2-esp32 firmware
 
-Paths are relative to the repo root. Facts were checked against commit 2d9501ae (Dec 2026);
-line-level details move, so re-read the code before relying on a number. The galvo circle mode
-(references/galvo-circle.md) was added on main right after that commit.
+Paths are relative to the repo root. Facts were checked against commit 2d9501ae (Dec 2026), what
+concerns the serial protocol, motion and OTA after the change to serial protocol 3;
+line-level details move, so re-read the code before relying on a number.
 
 ## What this is
 - PlatformIO project with `src_dir = main` (platformio.ini). Frameworks `espidf` + `arduino`:
@@ -38,10 +38,10 @@ line-level details move, so re-read the code before relying on a number. The gal
 ## Module map (main/src/)
 | Folder | Role |
 |---|---|
-| serial/ | SerialProcess.cpp: framing, queues, `jsonProcessor` dispatch; Endpoints.h: endpoint strings |
+| serial/ | SerialProcess: the port, queues, `run()` dispatch, `reply()`, `event()`; Reply.h: what a handler returns; Protocol.h: `UC2_PROTOCOL`; Endpoints.h: endpoint strings |
 | canopen/ | DeviceRouter (LOCAL/REMOTE dispatch), RoutingTable, CANopenModule (stack, SDO helpers, OD<->module sync), CanOpenOTA (slave OTA), OtaBinaryReceive + CanOpenOTAStreaming (master OTA), SdoEmit.h (bridges), UC2_OD_Indices.h (generated) |
-| qid/ state/ config/ | QidRegistry, `/state_*`, RuntimeConfig + NVSConfig (`/config_*`) |
-| motor/ home/ tmc/ axis/ | FocusMotor, MotorJsonParser, FAccelStep/AccelStep, StageScan/FocusScan/StrobeSweep; homing; TMC2209; closed loop |
+| state/ config/ | `/state_*`, RuntimeConfig + NVSConfig (`/config_*`) |
+| motor/ home/ tmc/ axis/ | Motion: every motion of the host, the scans and the gamepad starts and ends there (logic in MotionRequests.h, MotionReport.h, host-tested); FocusMotor, MotorJsonParser, FAccelStep/AccelStep: the motors of this board; StageScan/StrobeSweep; homing; TMC2209; closed loop |
 | laser/ led/ signal/ buzzer/ | LaserController + strobe/PulseOut; LED arrays; status pixel; beeper |
 | scanner/ | GalvoController (JSON, NVS), HighSpeedScannerCore (scan task), GalvoDAC.h + DAC_MCP4822 / DAC_DAC8563 |
 | digitalin/ digitalout/ gpio_can/ i2c/ | E-stop and inputs, outputs, GPIO/collision slave, I2C bridge |
@@ -52,27 +52,29 @@ line-level details move, so re-read the code before relying on a number. The gal
 Flag -> source -> endpoint table: references/modules.md.
 
 ## How a command flows
-1. Host sends one JSON object per line. `SerialProcess::loop()` (task `loop`, core 1) frames it:
-   string-aware brace count, 8 KB buffer, 2 s timeout; a newline inside an object discards it.
-2. `cJSON_Parse` -> input queue (16) -> `serialTask` -> `jsonProcessor(task, doc)` for `"task"`, or
-   for each item of `"tasks":[...]` (repeated `"nTimes"`).
-3. `jsonProcessor` first calls `DeviceRouter::routeCommand()`: motor, laser, home, ledarr, galvo, tmc
+What goes over the port: DOCS/SERIAL_PROTOCOL.md.
+1. Host sends one JSON object per line. `SerialProcess::loop()` (task `loop`, core 1) reads lines of up
+   to 8 KB; one that is no JSON object is dropped and counted (`dropped` in `/state_get`).
+2. Request -> queue (16; when it is full: refused with `busy`) -> task `requests` -> `run(task, request)`,
+   one after the other. Only the bus scan lets the ones behind it pass (`letOthersPass()`).
+3. `run()` first calls `DeviceRouter::routeCommand()`: motor, laser, home, ledarr, galvo, tmc
    (each only if its `*_CONTROLLER`/`HOME_MOTOR` flag is compiled in), digital I/O, gpio, i2c, ptz,
    joystick, `/state_act`, `/ota_start`. Everything else goes through the `else if` chain in
-   `jsonProcessor`, mostly gated by `runtimeConfig.<module>`. Unknown/disabled -> `{"qid":-1,"success":-1}`.
+   `run()`, mostly gated by `runtimeConfig.<module>`. Unknown/disabled -> `unknown_task`.
 4. Router: `UC2::RoutingTable::find(type, id)` -> LOCAL: `Module::act(doc)`; REMOTE:
-   `CANopenModule::writeSDO_*(node, UC2_OD::..., sub, v)`, parameters first, command word last;
-   OFF: error reply.
-5. `serialize()` frames `++\n<json>\n--\n` through the output queue (10) and task `serialout`, then
-   frees the reply; `serialTask` frees the request, so a handler must return a new object.
+   `CANopenModule::writeSDO_*(node, UC2_OD::..., sub, v)`, parameters first, command word last, and
+   `sentTo(node, ok)` as answer; OFF: refused. `/motor_act`, `/motor_get` and `/home_act` go to `Motion`.
+5. The handler returns the body of the reply: data, `Reply::ok()` or `Reply::refuse(word, message)`.
+   `reply()` adds `qid` and `ok` and sends the line through a queue (32) and the task `serialout`.
+   `requestTask` frees the request, so a handler must return a new object.
 6. Slave: the SDO server writes `OD_RAM`; `CO_tmr_task` (every 1 ms) -> `syncRpdoToModules()` ->
    `syncRpdoToModules_slave()` reads the command words and either acts at once (galvo) or posts a
    `Pending*Cmd` that `CANopenModule::loop()` runs in the main loop (motor, homing, laser, strobe,
    hard limits).
-7. Feedback: slave `syncModulesToTpdo()` -> TPDO1 (0x180+node) -> master RPDO1-4 (nodes 10-13 only,
-   fixed in OD.c) or per-axis frames on 0x480+node -> `syncRpdoToModules_master()` -> on
-   running->stopped `{"steppers":[{..."isDone":1}]}` and `QidRegistry::reportActionDone()` ->
-   `{"qid":N,"state":"done"}`.
+7. Feedback of motors: every command has an id (OD 0x200F, written before the command word). Slave
+   `syncModulesToTpdo()` -> TPDO1 (0x180+node) with position, status and the id they belong to ->
+   master RPDO1-4 (nodes 10-13 only, fixed in OD.c) or per-axis frames on 0x480+node. `Motion::loop()`
+   compares the open requests with these reports and sends one line with `end` per request.
 
 ## Master / slave split
 - Compile time: `NODE_ROLE=1` master (`UC2_canopen_master*`, `UC2_canopen_standalone_v4*`),
@@ -94,10 +96,14 @@ Flag -> source -> endpoint table: references/modules.md.
   firmware does not use them.
 
 ## Rules that bite
-- qid echo: every reply to a command that carries `"qid"` must carry the same `"qid"` at top level,
-  error replies too. Hosts match replies by qid; without it UC2-REST times out (comment in
-  `DeviceRouter::handleGalvoAct`, commit 285449d7, DOCS/INTERFACE_REVIEW_2026-10.md section 2).
-  Actions that finish later: `QidRegistry::registerQid(qid, n)` + `reportActionDone(qid)`.
+- One reply per request, written in one place (`reply()` in SerialProcess.cpp). A handler returns the
+  body and never sends a line or a `qid` itself. What refuses says so with one of the words in Reply.h
+  and does nothing. What nobody asked for is an event: `SerialProcess::event(name, fields)`; it may get
+  lost, a reply and an end never. Motions that end later belong to `Motion`, nothing else sends an `end`.
+- Protocol number: a change of the serial protocol, or of the motor objects on the bus, that an older host
+  or motor board would get wrong raises `UC2_PROTOCOL` (serial/Protocol.h), `uc2rest.PROTOCOL` in
+  UC2-REST with it, and DOCS/SERIAL_PROTOCOL.md says what is true then. The master moves no motor of a node
+  with another number (OD 0x250B).
 - Command word ("doorbell"): the master writes all parameter objects, then the command word (motor
   0x2003, galvo 0x2602, reboot 0x2507, node id 0x250A); the slave runs it in
   `syncRpdoToModules_slave()` and clears it to 0. So 0 means idle and is never a command: galvo stop
@@ -105,7 +111,8 @@ Flag -> source -> endpoint table: references/modules.md.
   4 stop, 5 e-stop, 6 circle; the enum is the source for newer codes). Motor 0x2003: bit k moves axis k,
   bit k+4 stops it.
 - Old and new nodes share one bus: keep encodings backward compatible or reflash all nodes (example:
-  `x_step = 0` means "far edge is in 0x2600", `DeviceRouter::handleGalvoAct`).
+  `x_step = 0` means "far edge is in 0x2600", `DeviceRouter::handleGalvoAct`). Only the motor commands
+  are protected by the protocol number.
 - A `UC2_OD::` constant does not prove the object exists (the registry is a superset): check
   `ODList[]` in lib/uc2_od/OD.c. SDO access to a missing object aborts with 0x06020000.
 - Pins: `disabled = -1` and GPIO 0 is valid, so test `>= 0`; `uint8_t` pin fields turn -1 into 255
@@ -147,6 +154,8 @@ Flag -> source -> endpoint table: references/modules.md.
 - The CANopen envs use `ccache` as compiler launcher (`board_build.cmake_extra_args`). Without a
   `ccache` on PATH every compile fails; install ccache, or put a pass-through `ccache` executable
   (runs its arguments unchanged) on PATH for the build. Do not edit platformio.ini for it.
+- A whole FRAME: `tools/build_frame_images.sh` builds all its images with `version.json`,
+  `tools/flash_frame.py` flashes them (ask first): the master over USB, then every node through it.
 - Build: `pio run -e UC2_canopen_slave_galvo_release` -> `.pio/build/<env>/firmware.bin`. Do not
   build the `*_default` bases of UC2_2 / UC2_4 / UC2_canopen_standalone_v4: they have no config
   folder and silently compile against whatever `main/PinConfig.h` is left over.
@@ -159,6 +168,9 @@ Flag -> source -> endpoint table: references/modules.md.
   `python tools/ota/canopen_ota_serial.py --port <master> --baud 921600 --node <id> --binary <bin>`,
   or from a USB-CAN adapter `python tools/canopen/uc2_ota_can.py --node <id> --binary <bin>
   --waveshare [--channel <port>]`. The master has no OTA partitions (custom_partition.csv): USB only.
+  An image says at 0x120 of its file what it is: 63 bytes of name, one with the protocol. The master refuses
+  one of another role or axis than the node's (`wrong_image`, OtaImage.h), ImSwitch one of another protocol. A new
+  image that does not get onto the bus gives way to the one before it (CanOpenOTA.cpp, probation).
 
 ## Galvo scanner: real-time rules (scanner/HighSpeedScannerCore.cpp)
 - The scan task exists only on slaves: `GalvoController::setup()` creates it on core 0 at
@@ -182,18 +194,20 @@ Flag -> source -> endpoint table: references/modules.md.
 
 ## Tests, helpers, debugging
 - `sh test/native/run.sh`: host C++11 tests (needs `c++` on PATH) for header-only logic
-  (canopen/SyncFilter.h, motor/StageScanOrder.h, laser/StrobeTiming.h, motor/StrobeSweepLogic.h).
+  (for example motor/MotionRequests.h, motor/StageScanOrder.h, canopen/OtaImage.h, laser/StrobeTiming.h).
   Put new pure logic in such headers and test it there. `test/test_*.cpp` are Unity tests without a
   test env; CI runs no tests.
 - Python: tools/canopen/ (regenerate_all.py, uc2_ota_can.py, waveshare_bus.py),
   tools/ota/canopen_ota_serial.py, tools/fw_version.py (writes `main/uc2_fw_version.h`),
   PYTHON/uc2_canopen/uc2_indices.py (generated). Host side: UC2-REST `uc2rest/canota.py`.
-- Debug a node: `{"task":"/state_get"}` (fw version, image, pindef), `/can_get` (node id, canRole,
-  NMT state, bus errors), `/config_get`, `/route_get`; on the master `{"task":"/can_act","scan":true}`
-  and the SDO bridge `{"task":"/can_act","sdo":{...}}`; passive bus trace with `can_sniffer/`.
+- Debug a node: `{"task":"/state_get"}` (protocol, firmware, image, board, role, node, uptime), `/can_get`
+  (node id, canRole, NMT state, bus errors), `/config_get`, `/route_get`; on the master
+  `{"task":"/can_act","scan":true}` and the SDO bridge `{"task":"/can_act","sdo":{...}}`; passive bus trace
+  with `can_sniffer/`. Every request needs a `"qid"` for its reply to be told apart.
 
 ## Reference map
-- references/architecture.md: boot order, tasks/cores/priorities, serial protocol, replies and qid,
+- DOCS/SERIAL_PROTOCOL.md: the serial protocol, for hosts and for people.
+- references/architecture.md: boot order, tasks/cores/priorities, requests and replies, motions,
   routing, NVS namespaces, the two layers of compile flags.
 - references/canopen.md: stack, node IDs, OD map, command words, SDO/PDO, adding an OD entry in
   full, OTA, bus debugging.

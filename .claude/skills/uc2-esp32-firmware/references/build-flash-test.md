@@ -1,10 +1,11 @@
 # Build, flash, test
 
-Checked against commit 2d9501ae. Ask the user before any upload, erase, OTA or command sent to a
+Checked against commit 2d9501ae; the tools for a whole FRAME and the tests later. Ask the user before any upload, erase, OTA or command sent to a
 connected board.
 
 ## Toolchain
-- PlatformIO Core 6.x. If `pio` is not on PATH use the PlatformIO venv:
+- PlatformIO Core 6.2.0, the version the workflows install; it also runs on a Raspberry Pi 5 (64 bit).
+  Libraries are pinned in platformio.ini. If `pio` is not on PATH use the PlatformIO venv:
   `~/.platformio/penv/Scripts/pio.exe` (Windows) or `~/.platformio/penv/bin/pio` (macOS/Linux).
 - `[env:esp32_framework]`: platform-espressif32 git tag v6.3.2 + arduino-esp32 2.0.15, frameworks
   `espidf, arduino`, `monitor_filters = esp32_exception_decoder`, pre-scripts `copy_PinConfig.py` and
@@ -26,7 +27,7 @@ connected board.
 |---|---|---|---|
 | CAN HAT master, classic ESP32 | `UC2_canopen_master`, `_release`, `_debug` | 1 | node 1, serial 921600, CAN GPIO17/18, all motors/lasers/galvo routed REMOTE, OLED, PS4 BT, no OTA receiver |
 | UC2 v4 board with CAN, classic ESP32 | `UC2_canopen_standalone_v4_release`, `_debug` | 1 | local motors + CAN; `_default` is only the base (no config folder, no cmake args) |
-| XIAO motor slave (FastAccelStepper) | `UC2_canopen_slave_motor`, `_release`, `_debug` | 2 | TMC, encoder, closed loop; node 11 unless `CAN_AXIS_ID` is set |
+| XIAO motor slave (FastAccelStepper) | `UC2_canopen_slave_motor`, `_release`, `_debug` | 2 | TMC, encoder, closed loop; node 11 unless `UC2_CAN_AXIS` is set |
 | XIAO motor slave (AccelStepper) | `UC2_canopen_slave_accelmotor`, `_release`, `_debug` | 2 | |
 | XIAO laser slave | `UC2_canopen_slave_laser`, `_release`, `_debug` | 2 | node 20 |
 | XIAO LED / illumination slave | `UC2_canopen_slave_led`, `_release`, `_debug` | 2 | LED + laser + NTC thermal; node 30 |
@@ -52,17 +53,24 @@ connected board.
   `board_build.cmake_extra_args` of its own, so CMake does not see its controller flags.
 - Several `main/config/` folders and many `sdkconfig.*` files belong to no env (review section 2).
 
+## A whole FRAME
+- `tools/build_frame_images.sh`: every image of the FRAME (or the envs you name) into `build/fw-images/`: app
+  images, merged images and `version.json` with size and sha256. CI and the Pi both use it.
+- `python tools/flash_frame.py build/fw-images [--port <PORT>] [--nodes ...] [--no-master]` (ask first): the
+  master over USB, then each node through it with the image of its role, then a bus scan that shows the new
+  version. It works across a change of the protocol number.
+
 ## Build
 - `pio run -e <env>`; outputs in `.pio/build/<env>/`: `firmware.bin` (app), `bootloader.bin`,
   `partitions.bin`.
 - Generated before each build (both gitignored): `main/PinConfig.h` (copy_PinConfig.py) and
   `main/uc2_fw_version.h` (tools/fw_version.py: `UC2_FW_VERSION` from `git describe`, plus `-dirty`;
-  `UC2_FW_IMAGE` from the env and `CAN_AXIS_ID`; reported by `/state_get` and OD 0x2500/0x2501).
+  `UC2_FW_IMAGE` from the env and `UC2_CAN_AXIS`; reported by `/state_get` and OD 0x2500/0x2501).
 - Each env has its own committed `sdkconfig.<env>` in the repo root; a new env needs one too
   (commit #138 added `sdkconfig.UC2_canopen_slave_galvo_hr`).
-- Per-axis motor images: `PLATFORMIO_BUILD_FLAGS="-DCAN_AXIS_ID=CAN_ID_MOT_Y" pio run -e UC2_canopen_slave_motor_release`
-  (how build-frame.yaml makes `_motX/_motY/_motZ/_motA`; PlatformIO appends the variable to
-  `build_flags`).
+- Per-axis motor images: `UC2_CAN_AXIS=Y pio run -e UC2_canopen_slave_motor_release` (A, X, Y or Z).
+  tools/fw_version.py writes the axis' node id into `main/uc2_fw_version.h` as `UC2_FW_NODE_ID`, the
+  default of `NVSConfig::defaultNodeId()`; only the files that include that header recompile.
 
 ## platformio.ini pitfalls
 - The env name minus `_debug` / `_release` / `_hr` must match a folder in `main/config/`.
@@ -102,16 +110,19 @@ connected board.
 
 ## Tests
 - `sh test/native/run.sh`: compiles and runs host tests with `c++ -std=c++11 -Wall -Wextra` (needs a
-  host compiler on PATH; outputs go to `$TMPDIR/uc2_native_tests`). Covered headers:
-  main/src/canopen/SyncFilter.h, main/src/motor/StageScanOrder.h, main/src/laser/StrobeTiming.h,
-  main/src/motor/StrobeSweepLogic.h. Harness: test/native/test_harness.h (`CHECK`, `FINISH`).
+  host compiler on PATH; outputs go to `$TMPDIR/uc2_native_tests`). Covered headers (main/src/):
+  canopen/ SyncFilter.h, OtaImage.h; motor/ MotionRequests.h, MotionReport.h, StageScanOrder.h,
+  StrobeSweepLogic.h, HardLimitDirection.h, JoystickAxis.h; laser/StrobeTiming.h; ledpanel/PanelLogic.h.
+  test_sdo_block.cpp runs both ends of a firmware download of lib/ESP32_CanOpenNode and loses frames.
+  Harness: test/native/test_harness.h (`CHECK`, `FINISH`).
   New test: add `test_<name>.cpp` and its name to the loop in run.sh.
+- `python tools/test_flash_frame.py`: what `flash_frame.py` says when a board does not answer.
 - test/test_stage_scan.cpp and test/test_encoder_pcnt.cpp are Unity tests under `UNIT_TEST`;
   platformio.ini has no test env, so nothing runs them.
 - CI (.github/workflows): build-and-release.yaml (fixed matrix of envs on push/PR to `main`; GitHub
   release on `v*` tags, mirrored to the binaries repo), build-frame.yaml (regex jobs: `UC2_3*`,
   `UC2_4*`, `seeed_xiao_esp32s3*`, and the `UC2_canopen_*_release` envs with the motor slave once
-  per axis; firmware-image-server container, `version.json` via tools/write_fw_manifest.py),
+  per axis, all through tools/build_frame_images.sh; firmware-image-server container with `version.json`),
   build-odmr-external.yaml, canopen-registry-check.yml (generator drift). No workflow runs tests.
   `UC2_canopen_slave_galvo_hr` does not end in `_release` and is in neither build matrix.
 - Build time: the comment in build-frame.yaml reports a clean env build of about 115 s locally,
@@ -123,7 +134,8 @@ connected board.
 | tools/canopen/regenerate_all.py | registry -> EDS, UC2_OD_Indices.h, uc2_indices.py, parameter doc |
 | tools/canopen/uc2_ota_can.py, waveshare_bus.py | OTA from a PC over USB-CAN (python-canopen, python-can) |
 | tools/canopen/canopen_targets.py | PlatformIO target `canopen-regen` |
-| tools/ota/canopen_ota_serial.py | OTA through the master's serial port (`/ota_start`) |
+| tools/build_frame_images.sh, tools/flash_frame.py | build and flash all boards of a FRAME |
+| tools/ota/canopen_ota_serial.py | OTA through the master's serial port (`/ota_start`), one node; used by flash_frame.py |
 | tools/ota/test_binary_sync.py | old binary-sync serial test |
 | tools/fw_version.py, tools/write_fw_manifest.py | version header for builds; `version.json` for the firmware server |
 | PYTHON/uc2_canopen/uc2_indices.py | generated OD constants for host scripts |

@@ -10,7 +10,6 @@ __attribute__ ((unused)) static const  char* tmc_get_endpoint = "/tmc_get";
 
 __attribute__ ((unused)) static const  char* state_act_endpoint = "/state_act";
 __attribute__ ((unused)) static const  char* state_get_endpoint = "/state_get";
-__attribute__ ((unused)) static const  char* state_busy_endpoint = "/b";
 
 #ifdef MOTOR_CONTROLLER
 __attribute__ ((unused)) static const  char* motor_act_endpoint = "/motor_act";
@@ -28,7 +27,6 @@ __attribute__ ((unused)) static const  char* config_reset_endpoint = "/config_re
 
 #ifdef HOME_MOTOR
 __attribute__ ((unused)) static const  char* home_act_endpoint = "/home_act";
-__attribute__ ((unused)) static const  char* home_get_endpoint = "/home_get";
 #endif
 
 #ifdef I2C_MASTER
@@ -36,10 +34,8 @@ __attribute__ ((unused)) static const  char* i2c_act_endpoint = "/i2c_act";
 __attribute__ ((unused)) static const  char* i2c_get_endpoint = "/i2c_get";
 #endif
 
-#ifdef CAN_BUS_ENABLED
 __attribute__ ((unused)) static const  char* can_act_endpoint = "/can_act";
 __attribute__ ((unused)) static const  char* can_get_endpoint = "/can_get";
-#endif
 
 #ifdef ENCODER_CONTROLLER
 __attribute__ ((unused)) static const  char* encoder_act_endpoint = "/encoder_act";
@@ -119,11 +115,6 @@ __attribute__ ((unused)) static const  char* bt_paireddevices_endpoint = "/bt_pa
 #endif
 
 __attribute__ ((unused)) static const  char* modules_get_endpoint = "/modules_get";
-
-// QID tracking endpoints
-__attribute__ ((unused)) static const  char* qid_state_endpoint = "/qid_state";
-__attribute__ ((unused)) static const  char* qid_pause_endpoint = "/qid_pause";
-__attribute__ ((unused)) static const  char* qid_resume_endpoint = "/qid_resume";
 
 #ifdef HEAT_CONTROLLER
 __attribute__ ((unused)) static const  char* heat_act_endpoint = "/heat_act";

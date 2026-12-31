@@ -477,8 +477,9 @@ namespace i2c_master
             cJSON_AddNumberToObject(i2cDevice, "address", i2cAddresses[i]);
             cJSON_AddItemToArray(i2cDevices, i2cDevice);
         }
-        cJSON_AddItemToObject(ob, "i2cDevices", i2cDevices);
-        return ob;
+        cJSON *body = cJSON_CreateObject();
+        cJSON_AddItemToObject(body, "i2cDevices", i2cDevices);
+        return body;
     }
 
     MotorState pullMotorDataReducedDriver(int axis)

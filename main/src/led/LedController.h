@@ -59,7 +59,6 @@ enum class LedMode : uint8_t
 #pragma pack(push, 1)
 struct LedCommand
 {
-	uint16_t qid;	// user-assigned ID
 	LedMode mode;	// see enum above
 	uint8_t r;		// color R
 	uint8_t g;		// color G
@@ -150,7 +149,7 @@ namespace LedController
     }
     }
     */
-    int act(cJSON * ob);
+    cJSON * act(cJSON * ob);
     /*{
   "led": {
     "ledArrNum": 64,

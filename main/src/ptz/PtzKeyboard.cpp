@@ -54,44 +54,39 @@ void pushEvent(uint8_t type, uint8_t arg)
 
 void debugHex(const char* tag, const uint8_t* d, size_t n)
 {
-    // 3 chars per byte + tag; cap chunks so the line stays readable.
-    char line[3 * 32 + 32];
-    size_t off = (size_t)snprintf(line, sizeof(line), "{\"ptz_%s\":\"", tag);
+    // 3 chars per byte; cap chunks so the line stays readable.
+    char hex[3 * 32 + 1] = {0};
     for (size_t i = 0; i < n && i < 32; ++i)
-        off += (size_t)snprintf(line + off, sizeof(line) - off, "%02X ", d[i]);
-    if (off > 0 && line[off - 1] == ' ') off--;
-    snprintf(line + off, sizeof(line) - off, "\"}");
-    SerialProcess::safePrintln(line);
+        snprintf(hex + 3 * i, 4, "%02X ", d[i]);
+    cJSON* p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "tag", tag);
+    cJSON_AddStringToObject(p, "raw", hex);
+    SerialProcess::event("ptz_raw", p);
 }
 
 void debugFrame(const Pelco::Frame& f, const Pelco::Action& a)
 {
-    cJSON* root = cJSON_CreateObject();
-    if (!root) return;
-    cJSON* p = cJSON_AddObjectToObject(root, "ptz_frame");
-    if (p) {
-        cJSON_AddStringToObject(p, "proto", f.proto == Pelco::Proto::D ? "D" : "P");
-        cJSON_AddNumberToObject(p, "addr",  f.addr);
-        char hex[3 * 8 + 1] = {0};
-        for (int i = 0; i < f.rawLen; ++i)
-            snprintf(hex + 3 * i, 4, "%02X ", f.raw[i]);
-        hex[3 * f.rawLen - 1] = 0;
-        cJSON_AddStringToObject(p, "raw", hex);
-        if (a.ext != Pelco::Ext::None) {
-            cJSON_AddNumberToObject(p, "ext",    (int)a.ext);
-            cJSON_AddNumberToObject(p, "extArg", a.extArg);
-        } else if (a.stop) {
-            cJSON_AddNumberToObject(p, "stop", 1);
-        } else {
-            cJSON_AddNumberToObject(p, "pan",   a.panDir  * (int)a.panSpeed);
-            cJSON_AddNumberToObject(p, "tilt",  a.tiltDir * (int)a.tiltSpeed);
-            cJSON_AddNumberToObject(p, "zoom",  a.zoomDir);
-            cJSON_AddNumberToObject(p, "focus", a.focusDir);
-            cJSON_AddNumberToObject(p, "iris",  a.irisDir);
-        }
+    cJSON* p = cJSON_CreateObject();
+    cJSON_AddStringToObject(p, "proto", f.proto == Pelco::Proto::D ? "D" : "P");
+    cJSON_AddNumberToObject(p, "addr",  f.addr);
+    char hex[3 * 8 + 1] = {0};
+    for (int i = 0; i < f.rawLen; ++i)
+        snprintf(hex + 3 * i, 4, "%02X ", f.raw[i]);
+    hex[3 * f.rawLen - 1] = 0;
+    cJSON_AddStringToObject(p, "raw", hex);
+    if (a.ext != Pelco::Ext::None) {
+        cJSON_AddNumberToObject(p, "ext",    (int)a.ext);
+        cJSON_AddNumberToObject(p, "extArg", a.extArg);
+    } else if (a.stop) {
+        cJSON_AddNumberToObject(p, "stop", 1);
+    } else {
+        cJSON_AddNumberToObject(p, "pan",   a.panDir  * (int)a.panSpeed);
+        cJSON_AddNumberToObject(p, "tilt",  a.tiltDir * (int)a.tiltSpeed);
+        cJSON_AddNumberToObject(p, "zoom",  a.zoomDir);
+        cJSON_AddNumberToObject(p, "focus", a.focusDir);
+        cJSON_AddNumberToObject(p, "iris",  a.irisDir);
     }
-    SerialProcess::safeSerializeJson(root); // serializes only, we keep ownership
-    cJSON_Delete(root);
+    SerialProcess::event("ptz_frame", p);
 }
 
 void handleFrame(const Pelco::Frame& f)

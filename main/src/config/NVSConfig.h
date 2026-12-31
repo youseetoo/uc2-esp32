@@ -8,6 +8,9 @@ namespace NVSConfig {
     // Load config from NVS, falling back to compile-time defaults
     void loadConfig();
 
+    // CAN node id this image was built for, used until NVS holds another one
+    uint8_t defaultNodeId();
+
     // Persist current runtimeConfig to NVS
     void saveConfig();
 

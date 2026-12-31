@@ -65,9 +65,8 @@ namespace StrobeRoute
             res.enabled = en != 0;
             return true;
         }
-        res.error = CANopenModule::isNodeReachable(node)
-                        ? "laser node has no strobe support (firmware too old)"
-                        : "laser node unreachable";
+        res.silent = !CANopenModule::isNodeReachable(node);
+        res.error = res.silent ? "laser node unreachable" : "laser node has no strobe support (firmware too old)";
         return false;
     }
 

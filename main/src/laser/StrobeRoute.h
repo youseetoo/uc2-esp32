@@ -16,6 +16,7 @@ namespace StrobeRoute
         bool ok = false;        // request applied
         bool supported = false; // the target can strobe at all
         bool remote = false;    // configured over CAN
+        bool silent = false;    // the CAN node did not answer
         bool enabled = false;   // strobe state after the request
         uint8_t nodeId = 0;     // CAN node when remote
         uint32_t delayUs = 0;   // values as applied (clamped by the node)

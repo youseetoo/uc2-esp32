@@ -1,10 +1,8 @@
 #include "MotorGamePad.h"
-#ifdef MOTOR_CONTROLLER
 #include "FocusMotor.h"
-#endif
+#include "Motion.h"
 #include "MotorTypes.h"
 #include "JoystickAxis.h"
-#include "../canopen/DeviceRouter.h"
 #include <cstring>
 
 
@@ -33,70 +31,24 @@ static const unsigned long INACTIVITY_TIMEOUT = 10000; // ms of no change before
 static int lastAxisValues[4] = {0, 0, 0, 0}; // Track last values for each axis
 static unsigned long lastAxisChangeTime[4] = {0, 0, 0, 0}; // Track last change time for each axis
 
-#ifndef MOTOR_CONTROLLER
-// Bridge build — no local FocusMotor instance to query for per-axis
-// inversion. Mirror the field locally; default to non-inverted.
-static bool s_joystickInverted[4] = {false, false, false, false};
-// Same for the per-axis speed-scaling multiplier. Left at 0 until
-// ensureSpeedMultiplierDefaults() lazily seeds it from pinConfig on first
-// use — reading pinConfig at static-init time here would risk the static
-// initialization order fiasco (pinConfig lives in a different translation
-// unit).
-static float s_speedMultiplier[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-static bool  s_speedMultiplierInitialized = false;
-
-static inline void ensureSpeedMultiplierDefaults()
-{
-    if (s_speedMultiplierInitialized) return;
-    for (int ax = 0; ax < 4; ax++)
-        s_speedMultiplier[ax] = (ax == Stepper::Z) ? (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER_Z
-                                                    : (float)pinConfig.JOYSTICK_SPEED_MULTIPLIER;
-    s_speedMultiplierInitialized = true;
-}
-#endif
-
-
-	// Helper: issue a single-step relative move via DeviceRouter
-	static void doSingleStep(int axis, int position)
+	// A step on top of where the axis stands or is on its way to
+	static void doSingleStep(int axis, int steps)
 	{
-		cJSON* doc = cJSON_CreateObject();
-		cJSON* motor = cJSON_CreateObject();
-		cJSON* steppers = cJSON_CreateArray();
-		cJSON* s = cJSON_CreateObject();
-		cJSON_AddNumberToObject(s, "stepperid", axis);
-		cJSON_AddNumberToObject(s, "speed", 20000);
-		cJSON_AddNumberToObject(s, "position", position);
-		cJSON_AddNumberToObject(s, "isforever", 0);
-		cJSON_AddNumberToObject(s, "isabs", 0);
-		cJSON_AddNumberToObject(s, "acceleration", MAX_ACCELERATION_A);
-		cJSON_AddItemToArray(steppers, s);
-		cJSON_AddItemToObject(motor, "steppers", steppers);
-		cJSON_AddItemToObject(doc, "motor", motor);
-		cJSON* resp = DeviceRouter::handleMotorAct(doc);
-		if (resp) cJSON_Delete(resp);
-		cJSON_Delete(doc);
+		MotorCommand c;
+		c.kind = MotorCommand::Move;
+		c.target = steps;
+		c.relative = true;
+		c.speed = 20000;
+		c.acceleration = MAX_ACCELERATION_A;
+		Motion::drive(axis, c);
 	}
 
-	static inline void stopAxis(int ax)
+	static void stopAxis(int ax)
 	{
-		cJSON* doc = cJSON_CreateObject();
-		cJSON* motor = cJSON_CreateObject();
-		cJSON* steppers = cJSON_CreateArray();
-		cJSON* s = cJSON_CreateObject();
-		cJSON_AddNumberToObject(s, "stepperid", ax);
-		cJSON_AddNumberToObject(s, "isStop", 1);
-		cJSON_AddItemToArray(steppers, s);
-		cJSON_AddItemToObject(motor, "steppers", steppers);
-		cJSON_AddItemToObject(doc, "motor", motor);
-		cJSON* resp = DeviceRouter::handleMotorAct(doc);
-		// "sent":0 = the node did not take the stop. The axis runs on until
-		// somebody stops it, so stay in "running" and try again next time.
-		cJSON* reply = resp ? cJSON_GetArrayItem(cJSON_GetObjectItem(resp, "steppers"), 0) : nullptr;
-		cJSON* sent = reply ? cJSON_GetObjectItem(reply, "sent") : nullptr;
-		const bool lost = sent && sent->valueint == 0;
-		if (resp) cJSON_Delete(resp);
-		cJSON_Delete(doc);
-		if (lost && stopRetries[ax] < STOP_RETRIES)
+		// A board that did not take the Stop runs on until somebody stops it, so the
+		// axis stays in "running" and gets the next one.
+		const bool taken = Motion::drive(ax, MotorCommand());
+		if (!taken && stopRetries[ax] < STOP_RETRIES)
 		{
 			stopRetries[ax]++;
 			return;
@@ -105,22 +57,13 @@ static inline void ensureSpeedMultiplierDefaults()
 		axisRunning[ax] = false;
 	}
 
-	static inline void startAxis(int ax, int speed)
+	static void startAxis(int ax, int speed)
 	{
-		cJSON* doc = cJSON_CreateObject();
-		cJSON* motor = cJSON_CreateObject();
-		cJSON* steppers = cJSON_CreateArray();
-		cJSON* s = cJSON_CreateObject();
-		cJSON_AddNumberToObject(s, "stepperid", ax);
-		cJSON_AddNumberToObject(s, "speed", speed);
-		cJSON_AddNumberToObject(s, "isforever", 1);
-		cJSON_AddNumberToObject(s, "acceleration", MAX_ACCELERATION_A);
-		cJSON_AddItemToArray(steppers, s);
-		cJSON_AddItemToObject(motor, "steppers", steppers);
-		cJSON_AddItemToObject(doc, "motor", motor);
-		cJSON* resp = DeviceRouter::handleMotorAct(doc);
-		if (resp) cJSON_Delete(resp);
-		cJSON_Delete(doc);
+		MotorCommand c;
+		c.kind = MotorCommand::Jog;
+		c.speed = speed;
+		c.acceleration = MAX_ACCELERATION_A;
+		Motion::drive(ax, c);
 		axisRunning[ax] = true;
 	}
 
@@ -153,9 +96,11 @@ static inline void ensureSpeedMultiplierDefaults()
 			}
 		}
 		
+		if (Motion::hostHas(ax))
+			axisGate[ax].reset();
 		if (!axisGate[ax].pass(value))
 		{
-			// held since the pad connected: wait until it is let go once
+			// held since the pad connected or the host had the axis: wait until it is let go once
 			if (axisRunning[ax])
 				stopAxis(ax);
 			return;
@@ -197,29 +142,17 @@ static inline void ensureSpeedMultiplierDefaults()
 		// speed computation ───────────────────────────────────────────────────
 		float speed = JoystickAxis::curve(value) * kMaxSpeed;
 		
-		// per-axis scaling — runtime-configurable via /motor_act "speedmult"
-		// (MOTOR_CONTROLLER builds) or setJoystickSpeedMultiplier() (bridge
-		// builds); falls back to pinConfig.JOYSTICK_SPEED_MULTIPLIER[_Z].
-#ifdef MOTOR_CONTROLLER
+		// per-axis scaling, set with /motor_act "speedmult"; the default is
+		// pinConfig.JOYSTICK_SPEED_MULTIPLIER[_Z].
 		speed *= FocusMotor::getData()[ax]->joystickSpeedMultiplier;
-#else
-		ensureSpeedMultiplierDefaults();
-		speed *= (ax >= 0 && ax < 4) ? s_speedMultiplier[ax] : pinConfig.JOYSTICK_SPEED_MULTIPLIER;
-#endif
 		
 		// Apply fine/coarse mode scaling from MotorGamePad
 		speed *= getJoystickScaleFactor();
 		
 		// Apply direction inversion if configured
-#ifdef MOTOR_CONTROLLER
 		if (FocusMotor::getData()[ax]->joystickDirectionInverted) {
 			speed = -speed;
 		}
-#else
-		if (ax < 4 && s_joystickInverted[ax]) {
-			speed = -speed;
-		}
-#endif
 		startAxis(ax, static_cast<int>(speed));
 
 		log_i("Motor %d: raw=%d  speed=%f  scale=%.1f  mode=%s", 
@@ -302,26 +235,4 @@ static inline void ensureSpeedMultiplierDefaults()
 			gate.reset();
 		log_i("Gamepad connected - each axis starts once its stick was released");
 	}
-
-	void setJoystickInverted(int ax, bool inverted)
-	{
-#ifndef MOTOR_CONTROLLER
-		if (ax >= 0 && ax < 4) s_joystickInverted[ax] = inverted;
-#else
-		(void)ax; (void)inverted; // on builds with FocusMotor, the inverted
-		// flag lives in MotorData and is set via the regular config path.
-#endif
-	}
-
-	void setJoystickSpeedMultiplier(int ax, float multiplier)
-	{
-#ifndef MOTOR_CONTROLLER
-		ensureSpeedMultiplierDefaults();
-		if (ax >= 0 && ax < 4) s_speedMultiplier[ax] = multiplier;
-#else
-		(void)ax; (void)multiplier; // on builds with FocusMotor, the multiplier
-		// lives in MotorData and is set via /motor_act "speedmult" instead.
-#endif
-	}
-
 }

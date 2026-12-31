@@ -346,7 +346,7 @@ void RoutingTable::set(RouteEntry::Type t, uint8_t logicalId,
 }
 
 // ============================================================================
-// toJson() — dump entire table as JSON array
+// toJson() — dump entire table as {"routes":[...]}
 // ============================================================================
 static const char* typeToStr(RouteEntry::Type t) {
     switch (t) {
@@ -375,7 +375,8 @@ static const char* whereToStr(RouteEntry::Where w) {
 cJSON* RoutingTable::toJson() {
     RouteEntry saved[MAX_PERSISTED];
     const uint8_t nSaved = loadPersisted(saved);
-    cJSON* arr = cJSON_CreateArray();
+    cJSON* body = cJSON_CreateObject();
+    cJSON* arr = cJSON_AddArrayToObject(body, "routes");
     for (uint8_t i = 0; i < count; i++) {
         cJSON* obj = cJSON_CreateObject();
         cJSON_AddStringToObject(obj, "type",  typeToStr(table[i].type));
@@ -390,7 +391,7 @@ cJSON* RoutingTable::toJson() {
                 cJSON_AddBoolToObject(obj, "saved", true);
         cJSON_AddItemToArray(arr, obj);
     }
-    return arr;
+    return body;
 }
 
 // ============================================================================

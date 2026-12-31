@@ -117,6 +117,7 @@ typedef struct {
     int32_t  x200C_motor_sync_position[4];
     uint16_t x200D_motor_sync_count[4];
     uint8_t  x200E_motor_sync_latch_enable[4];
+    uint8_t  x200F_motor_command_id[4];       // id of the motor or homing command that follows (0 = none)
     // homing
     uint8_t  x2010_homing_command[4];
     uint32_t x2011_homing_speed[4];
@@ -124,7 +125,7 @@ typedef struct {
     uint32_t x2013_homing_timeout[4];
     int32_t  x2014_homing_endstop_release[4];
     uint8_t  x2015_homing_endstop_polarity[4];
-    uint8_t  x2016_homing_status[4];          // 0=idle, 1=homing, 2=done, 3=timeout (slave->master TPDO)
+    uint8_t  x2017_motor_reported_id[4];      // id of the command x2004 belongs to (slave->master TPDO)
     // tmc
     uint16_t x2020_tmc_microsteps[4];
     uint16_t x2021_tmc_rms_current[4];
@@ -230,6 +231,7 @@ typedef struct {
     char     x2508_build_timestamp[32];   // __DATE__ " " __TIME__ of the slave firmware
     char     x2509_mac_address[18];        // factory MAC as "AA:BB:CC:DD:EE:FF"
     uint8_t  x250A_commanded_node_id;      // master writes 1..127 to reassign this node's CAN id
+    uint8_t  x250B_protocol;               // UC2_PROTOCOL of this node (serial/Protocol.h)
     // LED panel display (0x2A00-0x2A01), node 32 (DOCS/LED_PANEL_DISPLAY.md)
     // x2A00 display_json is a DOMAIN — no RAM backing; the panel node's OD extension takes the text
     uint32_t x2A01_display_state;          // mode | brightness << 8 | flags << 16 | updates << 24
@@ -280,7 +282,6 @@ extern OD_ATTR_OD OD_t *OD;
 #define OD_HOMING_TIMEOUT           OD_RAM.x2013_homing_timeout
 #define OD_HOMING_ENDSTOP_RELEASE   OD_RAM.x2014_homing_endstop_release
 #define OD_HOMING_ENDSTOP_POLARITY  OD_RAM.x2015_homing_endstop_polarity
-#define OD_HOMING_STATUS            OD_RAM.x2016_homing_status
 #define OD_AXIS_MEASURED_STEPS      OD_RAM.x2040_axis_measured_steps
 #define OD_AXIS_POSITION_ERROR_STEPS OD_RAM.x2041_axis_position_error_steps
 #define OD_AXIS_MODE                OD_RAM.x2042_axis_mode

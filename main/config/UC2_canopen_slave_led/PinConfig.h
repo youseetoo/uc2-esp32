@@ -52,8 +52,9 @@ struct UC2_canopen_slave_led : PinConfig
      LED strobe / overdrive (rev. F): Q101 (AO3400A) pulls LED_K to GND and
      bypasses the buck. Peak current is not regulated:
      (12V - Vf) / (R103 + R105 + LED) = approx. 0.3...0.5 A (Vf bin).
-     LED: 120 mA DC max., IFP 240 mA (0.1 ms, 10 % duty): strobe 10...20 us,
-     duty <= 1 %. Firmware (LaserStrobe): DIM_WLED low (buck off), then a
+     LED: 120 mA DC max., IFP 240 mA (0.1 ms, 10 % duty): strobe up to 60 us,
+     duty <= 1 %. With R105 = 0R the peak is above IFP, 4R7 brings it to
+     approx. 0.2 A (calculated). Firmware (LaserStrobe): DIM_WLED low (buck off), then a
      hardware-timed STROBE pulse on D8. R105: 0R = max. light, fit 1R...4R7 to
      lower the peak. C102 DNP, it slows the pulse edges. Breakout TP114-TP117:
      Q101 drain, gate/STROBE, LED_K, GND. External trigger: set D8 to input first.
@@ -157,7 +158,7 @@ struct UC2_canopen_slave_led : PinConfig
     // enforced on this node whatever the host sends. Keep the width at or
     // below PulseOut::kBusyWaitMaxUs (60 us) so the pulse ends in the same ISR.
     int8_t   LASER_0_STROBE           = GPIO_NUM_7; // D8 – Q101 gate
-    uint32_t STROBE_MAX_WIDTH_US      = 20;         // 0.3...0.5 A peak
+    uint32_t STROBE_MAX_WIDTH_US      = 60;         // fit R105 = 4R7: approx. 0.2 A peak
     uint16_t STROBE_MAX_DUTY_PERMILLE = 10;         // 1 %
 
     // ── CAN bus ───────────────────────────────────────────────────────────
